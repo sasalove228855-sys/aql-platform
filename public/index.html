@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>منصة عقل — المنصة التعليمية لطلبة كلية الأعمال</title>
+    <meta
+      name="description"
+      content="منصة عقل التعليمية لطلبة كلية الأعمال: مقررات المحاسبة والإدارة والاقتصاد والتمويل والتسويق بنظام الأدمن والمحاضر والطالب مع الدفع الفوري عبر فودافون كاش وإنستا باي."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/css/tokens.css" />
+    <link rel="stylesheet" href="/css/base.css" />
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body>
+    <div id="announcement-bar" class="announcement-bar" hidden></div>
+
+    <header class="site-header" id="site-header">
+      <div class="container header-inner">
+        <a href="#/" class="brand" id="brand-logo" aria-label="منصة عقل — الصفحة الرئيسية">
+          <span class="brand-mark" aria-hidden="true">ع</span>
+          <span class="brand-text">
+            <strong>منصة عقل</strong>
+            <small>كلية الأعمال</small>
+          </span>
+        </a>
+
+        <nav class="main-nav" id="main-nav" aria-label="التنقل الرئيسي"></nav>
+
+        <div class="header-actions" id="header-actions"></div>
+      </div>
+    </header>
+
+    <main id="app-root" class="app-main" aria-live="polite"></main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">ع</span>
+            <span class="brand-text">
+              <strong>منصة عقل</strong>
+              <small>كلية الأعمال</small>
+            </span>
+          </div>
+          <p class="footer-desc">
+            بيئة تعليمية أكاديمية متكاملة لطلبة كلية الأعمال في مصر — تجمع بين دقة المنهج الجامعي وسهولة الاشتراك عبر فودافون كاش وإنستا باي.
+          </p>
+        </div>
+
+        <div class="footer-meta">
+          <div class="footer-payments">
+            <span class="footer-label">وسائل الدفع المعتمدة</span>
+            <div class="payment-pills">
+              <span class="pay-badge pay-badge--vf">فودافون كاش</span>
+              <span class="pay-badge pay-badge--ip">إنستا باي — InstaPay</span>
+            </div>
+          </div>
+          <p class="footer-copy">© ٢٠٢٦ منصة عقل التعليمية لطلبة كلية الأعمال. جميع الحقوق محفوظة.</p>
+        </div>
+      </div>
+    </footer>
+
+    <div id="modal-root" class="modal-backdrop" hidden role="dialog" aria-modal="true"></div>
+    <div id="toast-root" class="toast-stack" aria-live="assertive"></div>
+
+    <script type="module" src="/js/main.js"></script>
+  </body>
+</html>

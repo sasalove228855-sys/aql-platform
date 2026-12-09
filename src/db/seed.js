@@ -1,0 +1,662 @@
+const { getDb } = require('./database');
+const { hashPassword } = require('../utils/password');
+const { ensureDemoReceipt } = require('../utils/uploads');
+
+function seedIfEmpty(force = false) {
+  const db = getDb();
+
+  const existingUsers = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
+  if (existingUsers > 0 && !force) {
+    ensureDefaultSettings(db);
+    return false;
+  }
+
+  ensureDefaultSettings(db);
+
+  if (existingUsers > 0 && force) {
+    return false;
+  }
+
+  const insertUser = db.prepare(`
+    INSERT INTO users (full_name, email, phone, password_hash, role, academic_year, department, bio, is_active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+  `);
+
+  const adminId = insertUser.run(
+    'أ. محمود الشريف',
+    'admin@aql.edu.eg',
+    '01009998877',
+    hashPassword('Admin@123'),
+    'admin',
+    '',
+    'الإدارة الأكاديمية والمالية',
+    'مدير منصة عقل التعليمية والمسؤول عن مراجعة اشتراكات فودافون كاش وإنستا باي.'
+  ).lastInsertRowid;
+
+  const drKarimId = insertUser.run(
+    'د. كريم عبد الرحمن',
+    'dr.karim@aql.edu.eg',
+    '01012345678',
+    hashPassword('Teacher@123'),
+    'instructor',
+    '',
+    'المحاسبة والتمويل',
+    'أستاذ المحاسبة المالية والإدارية بكلية الأعمال — خبرة ١٢ عاماً في تبسيط المعايير المحاسبية والتمويل المؤسسي.'
+  ).lastInsertRowid;
+
+  const drNadiaId = insertUser.run(
+    'د. نادية المنصوري',
+    'dr.nadia@aql.edu.eg',
+    '01098765432',
+    hashPassword('Teacher@123'),
+    'instructor',
+    '',
+    'إدارة الأعمال والاقتصاد',
+    'أستاذة الاقتصاد الإداري واستراتيجيات التسويق الرقمي لطلبة كلية الأعمال والشعبة الإنجليزية.'
+  ).lastInsertRowid;
+
+  const studentAhmedId = insertUser.run(
+    'أحمد طارق محمود',
+    'student@aql.edu.eg',
+    '01023456789',
+    hashPassword('Student@123'),
+    'student',
+    'الفرقة الثانية',
+    'المحاسبة',
+    'طالب بالفرقة الثانية — قسم المحاسبة'
+  ).lastInsertRowid;
+
+  const studentSalmaId = insertUser.run(
+    'سلمى هشام فؤاد',
+    'salma@aql.edu.eg',
+    '01065432109',
+    hashPassword('Student@123'),
+    'student',
+    'الفرقة الثالثة',
+    'التمويل والاستثمار',
+    'طالبة بالفرقة الثالثة — قسم التمويل والاستثمار'
+  ).lastInsertRowid;
+
+  const studentOmarId = insertUser.run(
+    'عمر خالد السعيد',
+    'omar@aql.edu.eg',
+    '01122334455',
+    hashPassword('Student@123'),
+    'student',
+    'الفرقة الأولى',
+    'الشعبة العامة',
+    'طالب بالفرقة الأولى — كلية الأعمال'
+  ).lastInsertRowid;
+
+  const insertCourse = db.prepare(`
+    INSERT INTO courses (title, code, description, instructor_id, academic_year, department, semester, price_egp, cover_image, is_published)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+  `);
+
+  const c1 = insertCourse.run(
+    'مبادئ المحاسبة المالية (١)',
+    'ACC-101',
+    'شرح متكامل للدورة المحاسبية من قيود اليومية والترحيل لدفتر الأستاذ وحتى ميزان المراجعة وإعداد القوائم المالية الختامية مع تطبيقات عملية ونماذج امتحانات كلية الأعمال.',
+    drKarimId,
+    'الفرقة الأولى',
+    'المحاسبة',
+    'الفصل الدراسي الأول',
+    180,
+    '/assets/course_accounting_cover.jpg'
+  ).lastInsertRowid;
+
+  const c2 = insertCourse.run(
+    'الاقتصاد الجزئي وتحليل الأسواق',
+    'ECO-102',
+    'فهم عميق لقوانين العرض والطلب، مرونة الأسعار، نظرية سلوك المستهلك وتوازن المنشأة في المنافسة الكاملة والاحتكار مع رسوم بيانية ومسائل محلولة.',
+    drNadiaId,
+    'الفرقة الأولى',
+    'الاقتصاد',
+    'الفصل الدراسي الأول',
+    160,
+    '/assets/course_management_cover.jpg'
+  ).lastInsertRowid;
+
+  const c3 = insertCourse.run(
+    'محاسبة الشركات المساهمة والأشخاص',
+    'ACC-204',
+    'المعالجة المحاسبية لتكوين الشركات، توزيع الأرباح والخسائر، انضمام وانفصال الشركاء، وإصدار الأسهم والسندات وفق المعايير المصرية الحديثة.',
+    drKarimId,
+    'الفرقة الثانية',
+    'المحاسبة',
+    'الفصل الدراسي الأول',
+    220,
+    '/assets/course_accounting_cover.jpg'
+  ).lastInsertRowid;
+
+  const c4 = insertCourse.run(
+    'الإدارة المالية والتحليل المالي للشركات',
+    'FIN-301',
+    'تحليل النسب المالية، القيمة الزمنية للنقود، تقييم المشروعات الرأسمالية (NPV و IRR)، وهيكل رأس المال مع حالات عملية من البورصة المصرية.',
+    drKarimId,
+    'الفرقة الثالثة',
+    'التمويل والاستثمار',
+    'الفصل الدراسي الأول',
+    260,
+    '/assets/course_finance_cover.jpg'
+  ).lastInsertRowid;
+
+  const c5 = insertCourse.run(
+    'إدارة التسويق الاستراتيجي وبحوث السوق',
+    'MKT-302',
+    'تجزئة الأسواق والاستهداف والتموضع (STP)، المزيج التسويقي الحديث، سلوك المستهلك المصري، وبناء خطط تسويقية عملية قابلة للتطبيق.',
+    drNadiaId,
+    'الفرقة الثالثة',
+    'التسويق',
+    'الفصل الدراسي الثاني',
+    210,
+    '/assets/course_marketing_cover.jpg'
+  ).lastInsertRowid;
+
+  const c6 = insertCourse.run(
+    'المراجعة وتدقيق الحسابات المتقدم',
+    'ACC-405',
+    'معايير المراجعة الدولية والمصرية، تقييم نظام الرقابة الداخلية، أدلة الإثبات، وإعداد تقرير مراقب الحسابات مع مراجعات نهائية شاملة لطلبة التخرج.',
+    drKarimId,
+    'الفرقة الرابعة',
+    'المحاسبة',
+    'الفصل الدراسي الثاني',
+    290,
+    '/assets/course_finance_cover.jpg'
+  ).lastInsertRowid;
+
+  const insertLesson = db.prepare(`
+    INSERT INTO lessons (course_id, title, summary, video_url, attachment_label, attachment_url, duration_minutes, order_index, is_free_preview)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  // Lessons for Course 1 (ACC-101)
+  const c1l1 = insertLesson.run(
+    c1,
+    'المعادلة المحاسبية وتصنيف الحسابات (الأصول، الالتزامات، حقوق الملكية)',
+    'نستعرض في هذه المحاضرة حجر الأساس للمحاسبة المالية: المعادلة المحاسبية (الأصول = الالتزامات + حقوق الملكية)، والفرق بين الحسابات المدينة والدائنة، وكيفية تحليل أثر كل عملية مالية على توازن الميزانية.',
+    'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0',
+    'ملخص المحاضرة الأولى — المعادلة المحاسبية (PDF)',
+    '#summary-acc101-1',
+    38,
+    1,
+    1
+  ).lastInsertRowid;
+
+  insertLesson.run(
+    c1,
+    'تسجيل قيود اليومية والترحيل إلى دفتر الأستاذ العام',
+    'تطبيق عملي خطوة بخطوة على تسجيل المشتريات والمبيعات والمصروفات والإيرادات في دفتر اليومية، ثم ترحيلها إلى حسابات الأستاذ (حرف T) وترصيد الحسابات بدقة.',
+    '',
+    'تمارين محلولة على قيود اليومية',
+    '#summary-acc101-2',
+    45,
+    2,
+    0
+  );
+
+  insertLesson.run(
+    c1,
+    'ميزان المراجعة والتسويات الجردية',
+    'كيفية إعداد ميزان المراجعة قبل وبعد التسويات، معالجة المقدمات والمستحقات، والإهلاك السنوي للأصول الثابتة بطريقة القسط الثابت والمتناقص.',
+    '',
+    'شيت التسويات الجردية الشامل',
+    '#summary-acc101-3',
+    52,
+    3,
+    0
+  );
+
+  insertLesson.run(
+    c1,
+    'إعداد قائمة الدخل وقائمة المركز المالي (حل امتحان سابق)',
+    'ورشة عملية كاملة لإعداد قائمة الدخل وقائمة التغير في حقوق الملكية والميزانية العمومية انطلاقاً من أرصدة امتحان كلية الأعمال للعام السابق.',
+    '',
+    'نموذج امتحان نهائي محلول',
+    '#summary-acc101-4',
+    55,
+    4,
+    0
+  );
+
+  // Lessons for Course 2 (ECO-102)
+  insertLesson.run(
+    c2,
+    'قانون الطلب والعرض وتوازن السوق',
+    'الفرق بين التغير في الكمية المطلوبة والتغير في الطلب، ومحددات انتقال منحنيات العرض والطلب وتأثيرها على السعر التوازني.',
+    '',
+    'رسوم بيانية ملخصة للفصل الأول',
+    '#summary-eco102-1',
+    40,
+    1,
+    1
+  );
+  insertLesson.run(
+    c2,
+    'مرونة الطلب السعرية والدخلية والتقاطعية',
+    'حساب معامل المرونة السعرية وعلاقته المباشرة بالإيراد الكلي للمنشأة، والتمييز بين السلع الضرورية والكمالية والبديلة والمكملة.',
+    '',
+    'مسائل المرونة المحلولة',
+    '#summary-eco102-2',
+    44,
+    2,
+    0
+  );
+  insertLesson.run(
+    c2,
+    'تكاليف الإنتاج في الأجل القصير والطويل',
+    'تحليل التكاليف الثابتة والمتغيرة والمتوسطة والحدية، ومنحنيات السواء وتوازن المنتج لتحقيق أقصى ربح.',
+    '',
+    'ملخص قوانين التكاليف',
+    '#summary-eco102-3',
+    48,
+    3,
+    0
+  );
+
+  // Lessons for Course 3 (ACC-204)
+  const c3l1 = insertLesson.run(
+    c3,
+    'تكوين شركات التضامن وتقديم حصص الشركاء',
+    'المعالجة المحاسبية لتقديم رأس المال نقداً أو عيناً أو في صورة أصول والتزامات منشأة قائمة مع حساب الشهرة أو احتياطي تضخم الأصول.',
+    '',
+    'ملزمة شركات الأشخاص — الجزء الأول',
+    '#summary-acc204-1',
+    46,
+    1,
+    1
+  ).lastInsertRowid;
+
+  const c3l2 = insertLesson.run(
+    c3,
+    'حساب توزيع الأرباح والخسائر وجاري الشركاء',
+    'معالجة فائدة رأس المال، مكافأة الشريك المدير، وفائدة المسحوبات وإعداد جدول التوزيع وقيود الإقفال.',
+    '',
+    'تمارين توزيع الأرباح',
+    '#summary-acc204-2',
+    50,
+    2,
+    0
+  ).lastInsertRowid;
+
+  insertLesson.run(
+    c3,
+    'إصدار الأسهم في الشركات المساهمة وتحصيلها على أقساط',
+    'القيود المحاسبية للاكتتاب في الأسهم العادية والممتازة، معالجة زيادة الاكتتاب ورد الزيادة أو التخصيص النسبي، والتأخر في سداد الأقساط.',
+    '',
+    'ملخص الشركات المساهمة',
+    '#summary-acc204-3',
+    54,
+    3,
+    0
+  );
+
+  // Lessons for Course 4 (FIN-301)
+  const c4l1 = insertLesson.run(
+    c4,
+    'التحليل المالي باستخدام النسب المالية (السيولة والربحية والمديونية)',
+    'قراءة القوائم المالية الحقيقية للشركات المقيدة بالبورصة وحساب نسب التداول، السريعة، العائد على حقوق الملكية ROE، ومعدل دوران الأصول.',
+    '',
+    'دليل النسب المالية — تطبيق عملي',
+    '#summary-fin301-1',
+    48,
+    1,
+    1
+  ).lastInsertRowid;
+
+  insertLesson.run(
+    c4,
+    'القيمة الزمنية للنقود (TVM) والدفعات المتساوية',
+    'حساب القيمة الحالية والمستقبلية للمبالغ المفردة والدفعات العادية والفورية واستخدامها في تسعير السندات والقروض.',
+    '',
+    'جدول معاملات الفائدة المركبة',
+    '#summary-fin301-2',
+    52,
+    2,
+    0
+  );
+
+  insertLesson.run(
+    c4,
+    'الموازنة الرأسمالية ومعايير تقييم المشروعات (NPV & IRR)',
+    'تقدير التدفقات النقدية الداخلة والخارجة واتخاذ قرار قبول أو رفض المشروعات الاستثمارية باستخدام صافي القيمة الحالية ومعدل العائد الداخلي.',
+    '',
+    'حالات عملية لتقييم المشروعات',
+    '#summary-fin301-3',
+    58,
+    3,
+    0
+  );
+
+  // Lessons for Course 5 (MKT-302)
+  insertLesson.run(
+    c5,
+    'استراتيجية STP: التجزئة والاستهداف والتموضع الذهني',
+    'كيف تقسم الشركات السوق المصري إلى شرائح واضحة وتبني ميزة تنافسية راسخة في ذهن العميل المستهدف.',
+    '',
+    'دراسات حالة من السوق المصري',
+    '#summary-mkt302-1',
+    42,
+    1,
+    1
+  );
+  insertLesson.run(
+    c5,
+    'المزيج التسويقي المتكامل واستراتيجيات التسعير',
+    'استراتيجيات تسعير الكشط والاختراق والتسعير النفسي وإدارة دورة حياة المنتج.',
+    '',
+    'ملخص استراتيجيات التسعير',
+    '#summary-mkt302-2',
+    45,
+    2,
+    0
+  );
+
+  // Lessons for Course 6 (ACC-405)
+  insertLesson.run(
+    c6,
+    'إطار المراجعة الحديثة ومعايير الاستقلالية المهنية',
+    'الفرق بين المراجعة الداخلية والخارجية، مسؤولية مراقب الحسابات تجاه الغش والخطأ، والتخطيط المبدئي لعملية المراجعة.',
+    '',
+    'ملخص معايير المراجعة المصرية',
+    '#summary-acc405-1',
+    50,
+    1,
+    1
+  );
+  insertLesson.run(
+    c6,
+    'أنواع تقارير مراقب الحسابات (النظيف، المتحفظ، العكسي، الامتناع)',
+    'الحالات العملية التي تحدد نوع الرأي المهني لمراقب الحسابات مع صياغة فقرات التحفظ ولفت الانتباه.',
+    '',
+    'نماذج تقارير المراجعة',
+    '#summary-acc405-2',
+    56,
+    2,
+    0
+  );
+
+  // Quizzes
+  const insertQuiz = db.prepare(`
+    INSERT INTO quizzes (course_id, question, option_a, option_b, option_c, option_d, correct_option, explanation)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  insertQuiz.run(
+    c1,
+    'إذا بلغت إجمالي أصول منشأة ٥٠٠,٠٠٠ ج.م والالتزامات ١٨٠,٠٠٠ ج.م، فكم تبلغ حقوق الملكية؟',
+    '٦٨٠,٠٠٠ ج.م',
+    '٣٢٠,٠٠٠ ج.م',
+    '١٨٠,٠٠٠ ج.م',
+    '٥٠٠,٠٠٠ ج.م',
+    'b',
+    'وفق المعادلة المحاسبية: حقوق الملكية = الأصول − الالتزامات = ٥٠٠,٠٠٠ − ١٨٠,٠٠٠ = ٣٢٠,٠٠٠ ج.م.'
+  );
+  insertQuiz.run(
+    c1,
+    'عند شراء آلات للمنشأة نقداً، ما هو الطرف المدين في قيد اليومية؟',
+    'حساب النقدية',
+    'حساب المشتريات',
+    'حساب الآلات',
+    'حساب رأس المال',
+    'c',
+    'الآلات أصل ثابت زاد فيُجعل مديناً، بينما النقدية أصل متداول نقص فيُجعل دائناً.'
+  );
+  insertQuiz.run(
+    c1,
+    'أي القوائم التالية تُظهر نتيجة أعمال المنشأة من ربح أو خسارة خلال فترة زمنية محددة؟',
+    'قائمة المركز المالي',
+    'ميزان المراجعة',
+    'قائمة الدخل',
+    'دفتر الأستاذ العام',
+    'c',
+    'قائمة الدخل تقابل الإيرادات بالمصروفات لتحديد صافي الربح أو الخسارة خلال الفترة.'
+  );
+
+  insertQuiz.run(
+    c3,
+    'في شركات التضامن، تُعالج فائدة المسحوبات في حساب توزيع الأرباح والخسائر باعتبارها:',
+    'مصروفاً يقلل الأرباح القابلة للتوزيع',
+    'إيراداً يزيد الأرباح القابلة للتوزيع',
+    'أصلاً متداولاً في الميزانية',
+    'تخفيضاً لرأس المال',
+    'b',
+    'فائدة المسحوبات تُعد تعويضاً للشركة وتُضاف إلى صافي الربح في الجانب الدائن لحساب التوزيع.'
+  );
+  insertQuiz.run(
+    c3,
+    'عند إصدار أسهم بقيمة أكبر من قيمتها الاسمية، يُدرج الفرق في حساب:',
+    'إيرادات تشغيلية',
+    'علاوة إصدار أسهم (احتياطي قانوني)',
+    'أرباح مرحلة',
+    'خسائر رأسمالية',
+    'b',
+    'علاوة الإصدار تُرحّل للاحتياطي القانوني وفقاً لقانون الشركات المساهمة.'
+  );
+
+  insertQuiz.run(
+    c4,
+    'يُقبل المشروع الاستثماري وفق معيار صافي القيمة الحالية (NPV) عندما يكون:',
+    'أقل من الصفر',
+    'يساوي الصفر دائماً ولا يقبل ما فوقه',
+    'أكبر من أو يساوي الصفر',
+    'مساوياً للتكلفة الاستثمارية الأولية',
+    'c',
+    'NPV ≥ 0 يعني أن المشروع يحقق عائداً يساوي أو يفوق معدل العائد المطلوب.'
+  );
+  insertQuiz.run(
+    c4,
+    'تقيس نسبة التداول (Current Ratio) قدرة الشركة على:',
+    'سداد التزاماتها قصيرة الأجل من أصولها المتداولة',
+    'تعظيم هامش الربح الصافي',
+    'سداد القروض طويلة الأجل فقط',
+    'زيادة دوران المخزون',
+    'a',
+    'نسبة التداول = الأصول المتداولة ÷ الالتزامات المتداولة وتقيس السيولة قصيرة الأجل.'
+  );
+
+  insertQuiz.run(
+    c2,
+    'إذا كان معامل مرونة الطلب السعرية لسلعة يساوي 2.5 (بالقيمة المطلقة)، فإن الطلب عليها يُعد:',
+    'عديم المرونة',
+    'غير مرن',
+    'مرناً',
+    'متكافئ المرونة',
+    'c',
+    'عندما تتجاوز القيمة المطلقة للمرونة السعرية الواحد الصحيح يكون الطلب مرناً.'
+  );
+
+  // Payments + Demo Receipts + Enrollments
+  const insertPayment = db.prepare(`
+    INSERT INTO payments (student_id, course_id, method, amount_egp, sender_account, reference_code, receipt_url, notes, status, admin_note, reviewed_by, reviewed_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertEnrollment = db.prepare(`
+    INSERT OR IGNORE INTO enrollments (student_id, course_id, payment_id)
+    VALUES (?, ?, ?)
+  `);
+
+  // 1. Approved Vodafone Cash payment -> Ahmed enrolled in ACC-204
+  const r1 = ensureDemoReceipt('demo_receipt_vf_approved.svg', {
+    method: 'vodafone_cash',
+    amount: 220,
+    sender: '01023456789',
+    receiver: '01099887766',
+    reference: 'VFC-8849201',
+    dateLabel: '2026-12-01 14:22',
+  });
+  const p1 = insertPayment.run(
+    studentAhmedId,
+    c3,
+    'vodafone_cash',
+    220,
+    '01023456789',
+    'VFC-8849201',
+    r1,
+    'تحويل اشتراك مقرر محاسبة الشركات — أحمد طارق',
+    'approved',
+    'تم التحقق من وصول التحويل وتفعيل المقرر فوراً.',
+    adminId,
+    '2026-12-01 14:35:00'
+  ).lastInsertRowid;
+  insertEnrollment.run(studentAhmedId, c3, p1);
+
+  // 2. Approved InstaPay payment -> Ahmed enrolled in ACC-101
+  const r2 = ensureDemoReceipt('demo_receipt_ip_approved.svg', {
+    method: 'instapay',
+    amount: 180,
+    sender: 'ahmed.tarek@instapay',
+    receiver: 'aql.business@instapay',
+    reference: 'IPN-44902188',
+    dateLabel: '2026-12-03 19:10',
+  });
+  const p2 = insertPayment.run(
+    studentAhmedId,
+    c1,
+    'instapay',
+    180,
+    'ahmed.tarek@instapay',
+    'IPN-44902188',
+    r2,
+    'تحويل إنستا باي لمراجعة مبادئ المحاسبة',
+    'approved',
+    'تمت المطابقة البنكية عبر إنستا باي.',
+    adminId,
+    '2026-12-03 19:20:00'
+  ).lastInsertRowid;
+  insertEnrollment.run(studentAhmedId, c1, p2);
+
+  // 3. Approved InstaPay payment -> Salma enrolled in FIN-301
+  const r3 = ensureDemoReceipt('demo_receipt_ip_salma.svg', {
+    method: 'instapay',
+    amount: 260,
+    sender: 'salma.hesham@instapay',
+    receiver: 'aql.business@instapay',
+    reference: 'IPN-77120455',
+    dateLabel: '2026-12-05 11:05',
+  });
+  const p3 = insertPayment.run(
+    studentSalmaId,
+    c4,
+    'instapay',
+    260,
+    'salma.hesham@instapay',
+    'IPN-77120455',
+    r3,
+    'اشتراك الإدارة المالية — الفرقة الثالثة',
+    'approved',
+    'تم التفعيل بنجاح.',
+    adminId,
+    '2026-12-05 11:18:00'
+  ).lastInsertRowid;
+  insertEnrollment.run(studentSalmaId, c4, p3);
+
+  // 4. PENDING Vodafone Cash payment (for Admin to review!) -> Omar wants ECO-102
+  const r4 = ensureDemoReceipt('demo_receipt_vf_pending.svg', {
+    method: 'vodafone_cash',
+    amount: 160,
+    sender: '01033445566',
+    receiver: '01099887766',
+    reference: 'VFC-9910432',
+    dateLabel: '2026-12-08 21:40',
+  });
+  insertPayment.run(
+    studentOmarId,
+    c2,
+    'vodafone_cash',
+    160,
+    '01033445566',
+    'VFC-9910432',
+    r4,
+    'تم التحويل من محفظة والدي — يرجى التفعيل قبل امتحان الميدتيرم',
+    'pending',
+    '',
+    null,
+    null
+  );
+
+  // 5. PENDING InstaPay payment (for Admin to review!) -> Ahmed wants FIN-301
+  const r5 = ensureDemoReceipt('demo_receipt_ip_pending.svg', {
+    method: 'instapay',
+    amount: 260,
+    sender: 'ahmed.tarek@instapay',
+    receiver: 'aql.business@instapay',
+    reference: 'IPN-90231544',
+    dateLabel: '2026-12-09 09:15',
+  });
+  insertPayment.run(
+    studentAhmedId,
+    c4,
+    'instapay',
+    260,
+    'ahmed.tarek@instapay',
+    'IPN-90231544',
+    r5,
+    'تحويل فوري عبر إنستا باي لمقرر الإدارة المالية',
+    'pending',
+    '',
+    null,
+    null
+  );
+
+  // 6. Rejected sample payment -> Salma wrong amount
+  const r6 = ensureDemoReceipt('demo_receipt_vf_rejected.svg', {
+    method: 'vodafone_cash',
+    amount: 210,
+    sender: '01065432109',
+    receiver: '01099887766',
+    reference: 'VFC-5500112',
+    dateLabel: '2026-12-04 16:00',
+  });
+  insertPayment.run(
+    studentSalmaId,
+    c5,
+    'vodafone_cash',
+    210,
+    '01065432109',
+    'VFC-5500112',
+    r6,
+    'تحويل فودافون كاش',
+    'rejected',
+    'الرقم المرجعي غير واضح في الإيصال المرفق — يرجى إعادة الرفع بصورة أوضح.',
+    adminId,
+    '2026-12-04 17:12:00'
+  );
+
+  // Seed some progress for Ahmed and Salma
+  const insertProgress = db.prepare(`
+    INSERT OR IGNORE INTO lesson_progress (student_id, lesson_id) VALUES (?, ?)
+  `);
+  insertProgress.run(studentAhmedId, c1l1);
+  insertProgress.run(studentAhmedId, c3l1);
+  insertProgress.run(studentAhmedId, c3l2);
+  insertProgress.run(studentSalmaId, c4l1);
+
+  return true;
+}
+
+function ensureDefaultSettings(db) {
+  const defaults = [
+    ['vodafone_cash_number', '01099887766'],
+    ['vodafone_cash_name', 'منصة عقل التعليمية — كلية الأعمال'],
+    ['instapay_ipa', 'aql.business@instapay'],
+    ['instapay_name', 'Aql Educational Platform — كلية الأعمال'],
+    ['support_whatsapp', '01099887766'],
+    ['platform_announcement', 'أهلاً بك في منصة عقل لكلية الأعمال — التفعيل عبر فودافون كاش وإنستا باي خلال دقائق بعد مراجعة الإيصال.'],
+  ];
+
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)
+  `);
+  for (const [k, v] of defaults) {
+    stmt.run(k, v);
+  }
+}
+
+if (require.main === module) {
+  const seeded = seedIfEmpty(false);
+  console.log(seeded ? 'Aql Platform database seeded successfully.' : 'Database already contains data.');
+}
+
+module.exports = { seedIfEmpty };

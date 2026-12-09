@@ -1,0 +1,17 @@
+{
+  "name": "aql-platform",
+  "version": "1.0.0",
+  "description": "منصة عقل التعليمية لطلبة كلية الأعمال — نظام أدمن ومحاضر وطالب مع الدفع عبر فودافون كاش وإنستا باي",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --no-warnings=ExperimentalWarning src/server.js",
+    "dev": "node --watch --no-warnings=ExperimentalWarning src/server.js",
+    "seed": "node --no-warnings=ExperimentalWarning src/db/seed.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
