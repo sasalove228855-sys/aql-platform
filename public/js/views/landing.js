@@ -321,32 +321,84 @@ export async function renderCourseDetailView(container, courseId) {
         `;
       }
 
-      const videoUrl = String(activeLesson.video_url || '').trim();
-      const isEmbedUrl =
-        videoUrl.includes('youtube.com/embed') ||
-        videoUrl.includes('player.vimeo.com') ||
-        videoUrl.includes('mediadelivery.net/embed') ||
-        videoUrl.includes('cloudflarestream.com');
-      const isDirectVideo = /\.(mp4|webm|ogg)(\?.*)?$/i.test(videoUrl);
+      const resolveProtectedVideo = (rawUrl) => {
+        const url = String(rawUrl || '').trim();
+        if (!url) return { type: 'board', src: '' };
 
+        // Direct MP4 / WebM / Ogg video with download disabled
+        if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(url)) {
+          return { type: 'video', src: url };
+        }
+
+        // Bunny Stream (iframe.mediadelivery.net/play|embed or video.bunnycdn.com/play)
+        const bunnyMatch = url.match(
+          /(?:iframe\.mediadelivery\.net|video\.bunnycdn\.com)\/(?:play|embed)\/([^/?#]+)\/([^/?#]+)/i
+        );
+        if (bunnyMatch) {
+          return {
+            type: 'iframe',
+            src: `https://iframe.mediadelivery.net/embed/${bunnyMatch[1]}/${bunnyMatch[2]}?autoplay=false&preload=true&responsive=true`,
+          };
+        }
+
+        // Vimeo (vimeo.com/{id} or vimeo.com/{id}/{hash} or player.vimeo.com/video/{id})
+        const vimeoPlayer = url.match(/player\.vimeo\.com\/video\/(\d+)(?:\?([^#]+))?/i);
+        if (vimeoPlayer) {
+          const qs = vimeoPlayer[2] ? `${vimeoPlayer[2]}&dnt=1&title=0&byline=0&portrait=0` : 'dnt=1&title=0&byline=0&portrait=0';
+          return { type: 'iframe', src: `https://player.vimeo.com/video/${vimeoPlayer[1]}?${qs}` };
+        }
+        const vimeoStd = url.match(/vimeo\.com\/(?:manage\/videos\/)?(\d+)(?:\/([a-zA-Z0-9]+))?/i);
+        if (vimeoStd) {
+          const hashParam = vimeoStd[2] ? `h=${vimeoStd[2]}&` : '';
+          return {
+            type: 'iframe',
+            src: `https://player.vimeo.com/video/${vimeoStd[1]}?${hashParam}dnt=1&title=0&byline=0&portrait=0`,
+          };
+        }
+
+        // YouTube (watch?v=, youtu.be/, embed/, shorts/) -> privacy-enhanced youtube-nocookie embed
+        const ytMatch = url.match(
+          /(?:youtube(?:-nocookie)?\.com\/(?:embed\/|watch\?v=|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i
+        );
+        if (ytMatch) {
+          return {
+            type: 'iframe',
+            src: `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?rel=0&modestbranding=1`,
+          };
+        }
+
+        // Cloudflare Stream
+        if (url.includes('cloudflarestream.com')) {
+          return { type: 'iframe', src: url };
+        }
+
+        return { type: 'board', src: '' };
+      };
+
+      const media = resolveProtectedVideo(activeLesson.video_url);
       const watermarkOn = state.settings?.watermark_enabled !== 'false' && Boolean(state.user);
-      const watermarkText = state.user
-        ? `${state.user.full_name} • ${state.user.phone || state.user.email} • #${state.user.id}`
-        : '';
+      const wmName = state.user?.full_name || '';
+      const wmPhone = state.user?.phone || '';
+      const wmEmail = state.user?.email || '';
 
       return `
         <div class="lesson-stage">
-          <div class="video-shell" id="protected-video-shell">
+          <div class="video-shell" id="protected-video-shell" oncontextmenu="return false;">
             ${
               watermarkOn
-                ? `<div class="video-watermark" id="dynamic-video-watermark" style="top:14%;left:12%;">${esc(watermarkText)}</div>`
+                ? `
+                  <div class="video-watermark" id="dynamic-video-watermark" style="top:14%;left:12%;">
+                    <div>${esc(wmName)}${wmPhone ? ` • ${esc(wmPhone)}` : ''}</div>
+                    <div class="mono" style="font-size:0.7rem;opacity:0.9;">${esc(wmEmail)}</div>
+                  </div>
+                `
                 : ''
             }
             ${
-              isEmbedUrl
-                ? `<iframe src="${esc(videoUrl)}" title="${esc(activeLesson.title)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`
-                : isDirectVideo
-                ? `<video src="${esc(videoUrl)}" controls controlsList="nodownload noplaybackrate" disablePictureInPicture oncontextmenu="return false;"></video>`
+              media.type === 'iframe'
+                ? `<iframe src="${esc(media.src)}" title="${esc(activeLesson.title)}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
+                : media.type === 'video'
+                ? `<video src="${esc(media.src)}" controls controlsList="nodownload noplaybackrate" disablePictureInPicture disableRemotePlayback oncontextmenu="return false;"></video>`
                 : `
                   <div class="lecture-board">
                     <div>

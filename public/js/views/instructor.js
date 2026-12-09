@@ -153,7 +153,10 @@ export async function renderInstructorView(container) {
               أدِر مقرراتك، أضف المحاضرات والاختبارات، وتابع تقدم طلبة كلية الأعمال المسجلين معك.
             </p>
           </div>
-          <button type="button" class="btn btn--primary" id="new-course-btn">+ إضافة مقرر جديد</button>
+          <div class="actions-row">
+            <button type="button" class="btn btn--primary" id="new-course-btn">+ إضافة مقرر جديد</button>
+            <a href="#/account" class="btn btn--secondary">تغيير كلمة المرور</a>
+          </div>
         </div>
       </section>
 
@@ -360,8 +363,8 @@ export async function renderInstructorView(container) {
                     </div>
                   </div>
                   <div class="field">
-                    <label for="l-video">رابط الفيديو (YouTube Embed اختياري)</label>
-                    <input class="input mono" id="l-video" name="video_url" placeholder="https://www.youtube.com/embed/..." />
+                    <label for="l-video">رابط الفيديو المحمي (Bunny Stream / Vimeo / YouTube / MP4)</label>
+                    <input class="input mono" id="l-video" name="video_url" placeholder="https://iframe.mediadelivery.net/embed/... أو vimeo.com/... أو youtu.be/..." />
                   </div>
                   <div class="field">
                     <label for="l-summary">ملخص ونقاط المحاضرة</label>

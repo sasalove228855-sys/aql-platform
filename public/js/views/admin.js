@@ -19,6 +19,7 @@ const SECURITY_EVENT_LABELS = {
   login_suspended: ['دخول لحساب موقوف', 'badge--danger'],
   device_registered: ['ربط جهاز جديد', 'badge--emerald'],
   device_blocked: ['منع دخول من جهاز غير مصرح', 'badge--danger'],
+  single_session_enforced: ['إنهاء جلسة سابقة (جلسة واحدة فقط)', 'badge--gold'],
   devices_reset: ['فك ارتباط الأجهزة', 'badge--gold'],
   password_changed: ['تغيير كلمة المرور', 'badge--emerald'],
   payment_approved: ['اعتماد دفع', 'badge--success'],

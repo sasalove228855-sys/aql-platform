@@ -172,6 +172,23 @@ router.post('/login', (req, res) => {
     });
   }
 
+  // Enforce Single Active Session for students: revoke any previous open sessions immediately
+  if (user.role === 'student') {
+    const activeBefore = db
+      .prepare("SELECT COUNT(*) AS cnt FROM user_sessions WHERE user_id = ? AND is_revoked = 0 AND expires_at > datetime('now')")
+      .get(user.id).cnt;
+    if (activeBefore > 0) {
+      revokeAllUserSessions(user.id);
+      logSecurityEvent({
+        userId: user.id,
+        eventType: 'single_session_enforced',
+        ipAddress: deviceMeta.ipAddress,
+        deviceId: deviceMeta.deviceId,
+        details: `تم إنهاء ${activeBefore} جلسة سابقة نشطة لضمان جلسة واحدة فقط للطالب في نفس الوقت`,
+      });
+    }
+  }
+
   const { token } = createSessionToken({
     userId: user.id,
     role: user.role,

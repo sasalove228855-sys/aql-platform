@@ -27,13 +27,21 @@ function loadEnvFile() {
 
 loadEnvFile();
 
+const RESOLVED_DB_PATH = process.env.DB_PATH
+  ? path.resolve(process.env.DB_PATH)
+  : path.join(ROOT_DIR, 'data', 'aql.db');
+
+const RESOLVED_UPLOADS_DIR = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : path.join(ROOT_DIR, 'uploads');
+
 function resolveJwtSecret() {
   if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 24) {
     return process.env.JWT_SECRET.trim();
   }
 
-  // Persist an auto-generated cryptographic secret inside data/ so tokens remain valid across restarts
-  const dataDir = path.join(ROOT_DIR, 'data');
+  // Persist an auto-generated cryptographic secret alongside DB_PATH (e.g. Railway Volume)
+  const dataDir = path.dirname(RESOLVED_DB_PATH);
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }
@@ -59,9 +67,8 @@ const config = {
   jwtTtlSeconds: Number(process.env.JWT_TTL_SECONDS) || 60 * 60 * 24 * 7,
   defaultMaxDevices: Math.max(1, Number(process.env.MAX_STUDENT_DEVICES) || 1),
   corsOrigin: process.env.CORS_ORIGIN || '',
-  dbPath: process.env.DB_PATH
-    ? path.resolve(process.env.DB_PATH)
-    : path.join(ROOT_DIR, 'data', 'aql.db'),
+  dbPath: RESOLVED_DB_PATH,
+  uploadsDir: RESOLVED_UPLOADS_DIR,
 };
 
 module.exports = config;

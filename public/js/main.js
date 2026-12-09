@@ -6,6 +6,7 @@ import { renderAuthView } from './views/auth.js';
 import { renderStudentView } from './views/student.js';
 import { renderInstructorView } from './views/instructor.js';
 import { renderAdminView } from './views/admin.js';
+import { renderAccountView } from './views/account.js';
 
 const appRoot = document.getElementById('app-root');
 const mainNav = document.getElementById('main-nav');
@@ -43,6 +44,7 @@ function renderHeader() {
       links.push({ href: '#/admin', label: 'لوحة الأدمن والأمان', match: (h) => h === '#/admin' });
       links.push({ href: '#/instructor', label: 'استوديو المقررات', match: (h) => h === '#/instructor' });
     }
+    links.push({ href: '#/account', label: 'تغيير كلمة المرور', match: (h) => h === '#/account' });
   }
 
   mainNav.innerHTML = links
@@ -54,13 +56,13 @@ function renderHeader() {
   if (state.user) {
     const initial = (state.user.full_name || 'ع').trim().charAt(0);
     headerActions.innerHTML = `
-      <div class="user-chip">
+      <a href="#/account" class="user-chip" title="إعدادات أمان الحساب وتغيير كلمة المرور">
         <span class="user-avatar">${esc(initial)}</span>
         <div class="user-chip-meta">
           <strong>${esc(state.user.full_name)}</strong>
           <span>${esc(roleLabel(state.user.role))}</span>
         </div>
-      </div>
+      </a>
       <button type="button" class="btn btn--ghost btn--sm" id="logout-btn">خروج</button>
     `;
 
@@ -95,6 +97,11 @@ async function route() {
     renderAuthView(appRoot, () => {
       renderHeader();
     });
+    return;
+  }
+
+  if (hash === '#/account') {
+    await renderAccountView(appRoot, () => renderHeader());
     return;
   }
 

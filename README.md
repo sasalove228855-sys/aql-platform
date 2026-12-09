@@ -53,7 +53,19 @@ npm start
 
 ## النشر على السيرفر الحقيقي (Production Deployment)
 
-### الخيار الأول: VPS (Ubuntu + PM2 + Nginx + HTTPS)
+### الخيار الأول: Railway (تحديث تلقائي من `main` + تخزين دائم)
+1. اربط المستودع على **Railway** من فرع `main`.
+2. أضف **Volume** مربوط على المسار `/data`.
+3. أضف المتغيرات التالية في **Variables**:
+```env
+NODE_ENV=production
+DEMO_MODE=false
+DB_PATH=/data/aql.db
+UPLOADS_DIR=/data/uploads
+JWT_SECRET=ضع_مفتاحاً_عشوائياً_طويلاً_هنا
+```
+
+### الخيار الثاني: VPS (Ubuntu + PM2 + Nginx + HTTPS)
 ```bash
 npm ci --omit=dev
 cp .env.example .env

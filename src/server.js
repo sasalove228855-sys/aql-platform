@@ -50,8 +50,8 @@ const apiLimiter = createRateLimiter({
 
 const authLimiter = createRateLimiter({
   windowMs: 15 * 60_000,
-  max: 25,
-  message: 'تم تجاوز عدد محاولات تسجيل الدخول المسموحة، يرجى الانتظار ١٥ دقيقة لحماية حسابك',
+  max: 10,
+  message: 'تم تجاوز عدد محاولات تسجيل الدخول المسموحة (١٠ محاولات)، يرجى الانتظار ١٥ دقيقة لحماية حسابك',
 });
 
 const paymentSubmitLimiter = createRateLimiter({
@@ -68,7 +68,7 @@ app.use(
   })
 );
 
-// Health endpoint for uptime monitoring (PM2 / Docker / Load Balancers)
+// Health endpoint for uptime monitoring (Railway / PM2 / Docker)
 app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
@@ -110,6 +110,6 @@ app.use((err, _req, res, _next) => {
 
 app.listen(config.port, '0.0.0.0', () => {
   console.log(
-    `Aql Platform (منصة عقل) running on port ${config.port} [env=${config.nodeEnv}, demo_mode=${config.demoMode}, max_devices=${config.defaultMaxDevices}]`
+    `Aql Platform (منصة عقل) running on port ${config.port} [env=${config.nodeEnv}, demo_mode=${config.demoMode}, db=${config.dbPath}, uploads=${UPLOADS_DIR}]`
   );
 });

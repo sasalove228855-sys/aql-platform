@@ -2,7 +2,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const UPLOADS_DIR = path.join(__dirname, '..', '..', 'uploads');
+const UPLOADS_DIR = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : path.join(__dirname, '..', '..', 'uploads');
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5MB
 
 const ALLOWED_MIME_EXT = {
@@ -17,6 +19,8 @@ function ensureUploadsDir() {
     fs.mkdirSync(UPLOADS_DIR, { recursive: true });
   }
 }
+
+ensureUploadsDir();
 
 /**
  * Validates and saves a base64 Data URL image into uploads/ and returns the public URL path.
