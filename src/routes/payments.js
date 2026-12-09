@@ -1,13 +1,14 @@
 const express = require('express');
-const { getDb, getSettingsMap } = require('../db/database');
+const { getDb, getPublicSettingsMap } = require('../db/database');
 const { requireAuth } = require('../middleware/auth');
 const { saveBase64Receipt } = require('../utils/uploads');
+const { notifyNewPaymentSubmitted } = require('../utils/notifications');
 
 const router = express.Router();
 
 // Public Vodafone Cash & InstaPay receiving details
 router.get('/settings', (_req, res) => {
-  res.json({ settings: getSettingsMap() });
+  res.json({ settings: getPublicSettingsMap() });
 });
 
 // Logged-in student's payment history
@@ -28,7 +29,7 @@ router.get('/my', requireAuth, (req, res) => {
     `)
     .all(req.user.id);
 
-  res.json({ payments, settings: getSettingsMap(db) });
+  res.json({ payments, settings: getPublicSettingsMap(db) });
 });
 
 // Student submits a new Vodafone Cash or InstaPay payment request with transfer receipt
@@ -113,6 +114,9 @@ router.post('/', requireAuth, (req, res) => {
       WHERE p.id = ?
     `)
     .get(info.lastInsertRowid);
+
+  // Dispatch instant notifications (Telegram / WhatsApp / SMS)
+  notifyNewPaymentSubmitted({ student: req.user, course, payment: created });
 
   res.status(201).json({
     message: 'تم إرسال طلب الدفع وإيصال التحويل بنجاح، سيتم تفعيل المقرر فور مراجعة الإدارة.',

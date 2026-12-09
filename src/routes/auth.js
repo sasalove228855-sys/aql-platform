@@ -1,5 +1,5 @@
 const express = require('express');
-const { getDb, getSettingsMap } = require('../db/database');
+const { getDb, getPublicSettingsMap: getSettingsMap } = require('../db/database');
 const { hashPassword, verifyPassword } = require('../utils/password');
 const {
   createSessionToken,
@@ -9,6 +9,7 @@ const {
 } = require('../middleware/auth');
 const { getClientIp } = require('../middleware/rateLimit');
 const { logSecurityEvent, verifyAndRegisterDevice } = require('../utils/security');
+const { notifyStudentRegistered } = require('../utils/notifications');
 const config = require('../config');
 
 const router = express.Router();
@@ -119,6 +120,8 @@ router.post('/register', (req, res) => {
     deviceId: deviceMeta.deviceId,
     details: `تسجيل طالب جديد: ${user.full_name} (${safeYear} — ${safeDept})`,
   });
+
+  notifyStudentRegistered({ user });
 
   res.status(201).json({
     message: 'تم إنشاء حساب الطالب وربطه بجهازك بنجاح',

@@ -38,7 +38,7 @@ export async function renderAdminView(container, onSettingsChanged) {
     return;
   }
 
-  let activeTab = 'payments'; // 'payments' | 'users' | 'courses' | 'security' | 'settings'
+  let activeTab = 'payments'; // 'payments' | 'users' | 'courses' | 'notifications' | 'security' | 'settings'
   let payStatusFilter = 'all';
   let payMethodFilter = 'all';
   let userRoleFilter = 'all';
@@ -50,6 +50,9 @@ export async function renderAdminView(container, onSettingsChanged) {
   let courses = [];
   let securityLogs = [];
   let securitySummary = {};
+  let notifyConfig = {};
+  let notifyLogs = [];
+  let notifySummary = {};
 
   container.innerHTML = renderLoading('جاري تحميل لوحة إدارة منصة عقل...');
 
@@ -61,12 +64,13 @@ export async function renderAdminView(container, onSettingsChanged) {
     const userParams = new URLSearchParams();
     if (userRoleFilter !== 'all') userParams.set('role', userRoleFilter);
 
-    const [dashRes, payRes, usersRes, coursesRes, secRes] = await Promise.all([
+    const [dashRes, payRes, usersRes, coursesRes, secRes, notifRes] = await Promise.all([
       apiRequest('/api/admin/dashboard'),
       apiRequest(`/api/admin/payments?${payParams.toString()}`),
       apiRequest(`/api/admin/users?${userParams.toString()}`),
       apiRequest('/api/admin/courses'),
       apiRequest('/api/admin/security-logs'),
+      apiRequest('/api/admin/notifications'),
     ]);
 
     stats = dashRes.stats || {};
@@ -77,6 +81,9 @@ export async function renderAdminView(container, onSettingsChanged) {
     courses = coursesRes.courses || [];
     securityLogs = secRes.logs || [];
     securitySummary = secRes.summary || {};
+    notifyConfig = notifRes.config || {};
+    notifyLogs = notifRes.logs || [];
+    notifySummary = notifRes.summary || {};
   };
 
   try {
@@ -266,6 +273,9 @@ export async function renderAdminView(container, onSettingsChanged) {
           <button type="button" class="tab-btn ${activeTab === 'courses' ? 'is-active' : ''}" data-atab="courses">
             المقررات والتفعيل اليدوي <span class="tab-count">${courses.length}</span>
           </button>
+          <button type="button" class="tab-btn ${activeTab === 'notifications' ? 'is-active' : ''}" data-atab="notifications">
+            الإشعارات (تيليجرام / واتساب / SMS) <span class="tab-count">${notifySummary.sentCount || 0}</span>
+          </button>
           <button type="button" class="tab-btn ${activeTab === 'security' ? 'is-active' : ''}" data-atab="security">
             الأمان وسجل الدخول <span class="tab-count">${securityLogs.length}</span>
           </button>
@@ -294,6 +304,7 @@ export async function renderAdminView(container, onSettingsChanged) {
     if (activeTab === 'payments') renderPaymentsPanel(panel);
     else if (activeTab === 'users') renderUsersPanel(panel);
     else if (activeTab === 'courses') renderCoursesPanel(panel);
+    else if (activeTab === 'notifications') renderNotificationsPanel(panel);
     else if (activeTab === 'security') renderSecurityPanel(panel);
     else renderSettingsPanel(panel);
   };
@@ -378,16 +389,31 @@ export async function renderAdminView(container, onSettingsChanged) {
                           <div style="font-size:0.74rem;color:var(--ink-muted);margin-top:4px;">${formatDate(p.created_at)}</div>
                         </td>
                         <td>
-                          ${
-                            p.status === 'pending'
-                              ? `
+                          ${(() => {
+                            const digits = String(p.student_phone || '').replace(/\D/g, '');
+                            const waPhone = digits.startsWith('01') ? `2${digits}` : digits;
+                            const waMsg = encodeURIComponent(
+                              `أهلاً ${p.student_name}، بخصوص اشتراكك في مقرر "${p.course_title}" على منصة عقل (المرجع: ${p.reference_code}).`
+                            );
+                            const waLink = waPhone
+                              ? `<a href="https://wa.me/${waPhone}?text=${waMsg}" target="_blank" rel="noopener" class="btn btn--secondary btn--sm" title="مراسلة الطالب على واتساب">واتساب</a>`
+                              : '';
+                            if (p.status === 'pending') {
+                              return `
                                 <div class="actions-row">
                                   <button type="button" class="btn btn--success btn--sm" data-approve-pay="${p.id}">قبول وتفعيل</button>
                                   <button type="button" class="btn btn--danger btn--sm" data-reject-pay="${p.id}">رفض</button>
+                                  ${waLink}
                                 </div>
-                              `
-                              : `<small style="color:var(--ink-secondary);display:block;max-width:200px;">${esc(p.admin_note || 'تمت المراجعة')}</small>`
-                          }
+                              `;
+                            }
+                            return `
+                              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <small style="color:var(--ink-secondary);max-width:170px;">${esc(p.admin_note || 'تمت المراجعة')}</small>
+                                ${waLink}
+                              </div>
+                            `;
+                          })()}
                         </td>
                       </tr>
                     `
@@ -852,6 +878,254 @@ export async function renderAdminView(container, onSettingsChanged) {
         showToast(err.message, 'error');
       }
     });
+  };
+
+  const renderNotificationsPanel = (panel) => {
+    const c = notifyConfig || {};
+    const channelLabel = (ch) =>
+      ch === 'telegram'
+        ? '<span class="badge badge--emerald">تيليجرام</span>'
+        : ch === 'whatsapp'
+        ? '<span class="badge badge--success">واتساب</span>'
+        : '<span class="badge badge--gold">SMS رسالة نصية</span>';
+
+    panel.innerHTML = `
+      <div class="kpi-grid num" style="margin-bottom:22px;">
+        <div class="kpi-card">
+          <div class="kpi-label">إشعارات تيليجرام الناجحة</div>
+          <div class="kpi-value">${notifySummary.telegramSent || 0}</div>
+          <div class="kpi-sub">${c.notify_telegram_enabled ? 'القناة مفعّلة' : 'القناة متوقفة'}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">إشعارات واتساب الناجحة</div>
+          <div class="kpi-value">${notifySummary.whatsappSent || 0}</div>
+          <div class="kpi-sub">${c.notify_whatsapp_enabled ? 'القناة مفعّلة' : 'القناة متوقفة'}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">الرسائل النصية SMS</div>
+          <div class="kpi-value">${notifySummary.smsSent || 0}</div>
+          <div class="kpi-sub">${c.notify_sms_enabled ? 'القناة مفعّلة' : 'القناة متوقفة'}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">محاولات فاشلة</div>
+          <div class="kpi-value" style="color:${notifySummary.failedCount ? 'var(--status-danger)' : 'var(--status-success)'};">${notifySummary.failedCount || 0}</div>
+          <div class="kpi-sub">راجع التفاصيل في السجل أدناه</div>
+        </div>
+      </div>
+
+      <form id="notify-settings-form" class="form-grid" style="margin-bottom:26px;">
+        <!-- 1. Telegram -->
+        <div class="card card-pad">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+            <div>
+              <h3 style="font-size:1.12rem;">١. إشعارات تيليجرام الفورية (Telegram Bot — مجاني)</h3>
+              <p class="field-hint">يرسل تنبيهاً فورياً للأدمن عند كل إيصال فودافون كاش أو إنستا باي جديد أو محاولة مشاركة حساب.</p>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;">
+              <input type="checkbox" name="notify_telegram_enabled" ${c.notify_telegram_enabled ? 'checked' : ''} />
+              تفعيل تيليجرام
+            </label>
+          </div>
+          <div class="form-grid form-grid--2">
+            <div class="field">
+              <label for="tg-token">Bot Token (من @BotFather)</label>
+              <input class="input mono" id="tg-token" name="telegram_bot_token" type="password" placeholder="${c.has_telegram_token ? `محفوظ (${c.telegram_bot_token_masked}) — اتركه فارغاً للإبقاء عليه` : '123456:ABC-DEF...'}" />
+            </div>
+            <div class="field">
+              <label for="tg-chat">Chat ID أو Group ID</label>
+              <input class="input mono" id="tg-chat" name="telegram_chat_id" value="${esc(c.telegram_chat_id || '')}" placeholder="مثال: 987654321 أو -100123456789" />
+            </div>
+          </div>
+          <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+            <button type="button" class="btn btn--secondary btn--sm" id="test-telegram-btn">اختبار إرسال تيليجرام الآن</button>
+          </div>
+        </div>
+
+        <!-- 2. WhatsApp -->
+        <div class="card card-pad">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+            <div>
+              <h3 style="font-size:1.12rem;">٢. إشعارات واتساب الفورية (WhatsApp API)</h3>
+              <p class="field-hint">يرسل رسائل تلقائية للطالب عند استلام الإيصال وعند تفعيل المقرر أو الرفض، وتنبيهات للأدمن.</p>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;">
+              <input type="checkbox" name="notify_whatsapp_enabled" ${c.notify_whatsapp_enabled ? 'checked' : ''} />
+              تفعيل واتساب
+            </label>
+          </div>
+          <div class="form-grid form-grid--2">
+            <div class="field">
+              <label for="wa-prov">مزود خدمة واتساب</label>
+              <select class="select" id="wa-prov" name="whatsapp_provider">
+                <option value="meta_cloud" ${c.whatsapp_provider !== 'webhook' ? 'selected' : ''}>Meta WhatsApp Cloud API (رسمي)</option>
+                <option value="webhook" ${c.whatsapp_provider === 'webhook' ? 'selected' : ''}>بوابة HTTP / Webhook (UltraMsg / Evolution / WaSender)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="wa-admin">رقم واتساب الأدمن (لتنبيهات الدفع)</label>
+              <input class="input mono" id="wa-admin" name="whatsapp_admin_phone" value="${esc(c.whatsapp_admin_phone || '')}" placeholder="010XXXXXXXX" />
+            </div>
+            <div class="field">
+              <label for="wa-pid">Phone Number ID (لـ Meta Cloud)</label>
+              <input class="input mono" id="wa-pid" name="whatsapp_phone_number_id" value="${esc(c.whatsapp_phone_number_id || '')}" placeholder="102938475612345" />
+            </div>
+            <div class="field">
+              <label for="wa-url">رابط Webhook API (لبوابات UltraMsg / Evolution)</label>
+              <input class="input mono" id="wa-url" name="whatsapp_api_url" value="${esc(c.whatsapp_api_url || '')}" placeholder="https://api.ultramsg.com/instanceXXXX/messages/chat" />
+            </div>
+          </div>
+          <div class="field" style="margin-top:12px;">
+            <label for="wa-token">Access Token / API Key</label>
+            <input class="input mono" id="wa-token" name="whatsapp_access_token" type="password" placeholder="${c.has_whatsapp_token ? `محفوظ (${c.whatsapp_access_token_masked}) — اتركه فارغاً للإبقاء عليه` : 'EAAG... أو مفتاح البوابة'}" />
+          </div>
+          <div style="margin-top:12px;display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+            <input class="input mono" id="test-wa-phone" style="max-width:210px;padding:6px 10px;" placeholder="رقم الاختبار (010...)" value="${esc(c.whatsapp_admin_phone || '')}" />
+            <button type="button" class="btn btn--secondary btn--sm" id="test-whatsapp-btn">اختبار إرسال واتساب</button>
+          </div>
+        </div>
+
+        <!-- 3. SMS -->
+        <div class="card card-pad">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+            <div>
+              <h3 style="font-size:1.12rem;">٣. الرسائل النصية القصيرة (SMS)</h3>
+              <p class="field-hint">يدعم Twilio العالمي أو أي بوابة رسائل نصية مصرية (SMSMisr / WhySMS / VictoryLink) لإرسال رسائل تفعيل فورية للطلبة.</p>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;">
+              <input type="checkbox" name="notify_sms_enabled" ${c.notify_sms_enabled ? 'checked' : ''} />
+              تفعيل رسائل SMS
+            </label>
+          </div>
+          <div class="form-grid form-grid--2">
+            <div class="field">
+              <label for="sms-prov">مزود خدمة SMS</label>
+              <select class="select" id="sms-prov" name="sms_provider">
+                <option value="twilio" ${c.sms_provider !== 'custom_http' ? 'selected' : ''}>Twilio SMS REST API</option>
+                <option value="custom_http" ${c.sms_provider === 'custom_http' ? 'selected' : ''}>بوابة SMS مصرية (HTTP JSON API)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sms-sender">اسم/رقم المرسل (Sender ID / From)</label>
+              <input class="input mono" id="sms-sender" name="sms_sender_id" value="${esc(c.sms_sender_id || 'AqlPlatform')}" placeholder="+1234567890 أو AqlPlatform" />
+            </div>
+            <div class="field">
+              <label for="sms-sid">Account SID / Username</label>
+              <input class="input mono" id="sms-sid" name="sms_account_sid" value="${esc(c.sms_account_sid || '')}" placeholder="ACxxxxxxxxxxxxxxxxxxxx" />
+            </div>
+            <div class="field">
+              <label for="sms-token">Auth Token / API Key</label>
+              <input class="input mono" id="sms-token" name="sms_auth_token" type="password" placeholder="${c.has_sms_token ? `محفوظ (${c.sms_auth_token_masked}) — اتركه فارغاً للإبقاء عليه` : 'مفتاح الـ API'}" />
+            </div>
+            <div class="field">
+              <label for="sms-url">رابط API (للبوابة المصرية المخصصة)</label>
+              <input class="input mono" id="sms-url" name="sms_custom_url" value="${esc(c.sms_custom_url || '')}" placeholder="https://smsmisr.com/api/SMS/..." />
+            </div>
+            <div class="field">
+              <label for="sms-admin">رقم SMS للأدمن (اختياري)</label>
+              <input class="input mono" id="sms-admin" name="sms_admin_phone" value="${esc(c.sms_admin_phone || '')}" placeholder="010XXXXXXXX" />
+            </div>
+          </div>
+          <div style="margin-top:12px;display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+            <input class="input mono" id="test-sms-phone" style="max-width:210px;padding:6px 10px;" placeholder="رقم الاختبار (010...)" value="${esc(c.sms_admin_phone || '')}" />
+            <button type="button" class="btn btn--secondary btn--sm" id="test-sms-btn">اختبار إرسال SMS</button>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;">
+          <button type="submit" class="btn btn--primary btn--lg">حفظ جميع إعدادات الإشعارات الفورية</button>
+        </div>
+      </form>
+
+      <div class="section-head" style="margin-bottom:12px;">
+        <h3 style="font-size:1.15rem;">سجل تسليم الإشعارات (آخر ٨٠ رسالة)</h3>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>القناة</th>
+              <th>المستلم</th>
+              <th>الحدث</th>
+              <th>محتوى الرسالة</th>
+              <th>الحالة واستجابة المزود</th>
+              <th>التوقيت</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              !notifyLogs.length
+                ? `<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:28px;">لم يتم إرسال أي إشعارات بعد — فعّل إحدى القنوات أعلاه وجرّب زر الاختبار.</td></tr>`
+                : notifyLogs
+                    .map(
+                      (l) => `
+                      <tr>
+                        <td>${channelLabel(l.channel)}</td>
+                        <td class="mono" style="font-size:0.8rem;">${esc(l.recipient || '—')}</td>
+                        <td class="mono" style="font-size:0.78rem;color:var(--ink-secondary);">${esc(l.event_type)}</td>
+                        <td style="font-size:0.82rem;max-width:280px;">${esc(l.message)}</td>
+                        <td>
+                          ${
+                            l.status === 'sent'
+                              ? '<span class="badge badge--success">تم الإرسال</span>'
+                              : '<span class="badge badge--danger">فشل</span>'
+                          }
+                          <div style="font-size:0.74rem;color:var(--ink-muted);margin-top:3px;max-width:200px;">${esc(l.provider_response)}</div>
+                        </td>
+                        <td style="font-size:0.78rem;color:var(--ink-muted);white-space:nowrap;">${formatDate(l.created_at)}</td>
+                      </tr>
+                    `
+                    )
+                    .join('')
+            }
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    panel.querySelector('#notify-settings-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const fd = new FormData(form);
+      const payload = Object.fromEntries(fd.entries());
+      payload.notify_telegram_enabled = form.querySelector('[name="notify_telegram_enabled"]').checked;
+      payload.notify_whatsapp_enabled = form.querySelector('[name="notify_whatsapp_enabled"]').checked;
+      payload.notify_sms_enabled = form.querySelector('[name="notify_sms_enabled"]').checked;
+
+      try {
+        const res = await apiRequest('/api/admin/notifications/settings', {
+          method: 'PUT',
+          body: payload,
+        });
+        showToast(res.message, 'success');
+        await loadAll();
+        draw();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    const runTest = async (channel, recipient = '') => {
+      try {
+        const res = await apiRequest('/api/admin/notifications/test', {
+          method: 'POST',
+          body: { channel, recipient },
+        });
+        showToast(res.message, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        await loadAll();
+        draw();
+      }
+    };
+
+    panel.querySelector('#test-telegram-btn')?.addEventListener('click', () => runTest('telegram'));
+    panel.querySelector('#test-whatsapp-btn')?.addEventListener('click', () =>
+      runTest('whatsapp', panel.querySelector('#test-wa-phone')?.value || '')
+    );
+    panel.querySelector('#test-sms-btn')?.addEventListener('click', () =>
+      runTest('sms', panel.querySelector('#test-sms-phone')?.value || '')
+    );
   };
 
   draw();

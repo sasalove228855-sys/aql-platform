@@ -646,6 +646,22 @@ function ensureDefaultSettings(db) {
     ['platform_announcement', 'أهلاً بك في منصة عقل لكلية الأعمال — التفعيل عبر فودافون كاش وإنستا باي خلال دقائق بعد مراجعة الإيصال.'],
     ['max_student_devices', '1'],
     ['watermark_enabled', 'true'],
+    ['notify_telegram_enabled', 'false'],
+    ['telegram_bot_token', ''],
+    ['telegram_chat_id', ''],
+    ['notify_whatsapp_enabled', 'false'],
+    ['whatsapp_provider', 'meta_cloud'],
+    ['whatsapp_phone_number_id', ''],
+    ['whatsapp_api_url', ''],
+    ['whatsapp_access_token', ''],
+    ['whatsapp_admin_phone', ''],
+    ['notify_sms_enabled', 'false'],
+    ['sms_provider', 'twilio'],
+    ['sms_account_sid', ''],
+    ['sms_auth_token', ''],
+    ['sms_sender_id', 'AqlPlatform'],
+    ['sms_custom_url', ''],
+    ['sms_admin_phone', ''],
   ];
 
   const stmt = db.prepare(`

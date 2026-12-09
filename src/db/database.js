@@ -181,8 +181,30 @@ function initSchema(db) {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
     );
+
+    CREATE TABLE IF NOT EXISTS notification_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel TEXT NOT NULL CHECK(channel IN ('telegram', 'whatsapp', 'sms')),
+      recipient TEXT NOT NULL DEFAULT '',
+      event_type TEXT NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('sent', 'failed', 'skipped')),
+      provider_response TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 }
+
+const PUBLIC_SETTING_KEYS = new Set([
+  'vodafone_cash_number',
+  'vodafone_cash_name',
+  'instapay_ipa',
+  'instapay_name',
+  'support_whatsapp',
+  'platform_announcement',
+  'max_student_devices',
+  'watermark_enabled',
+]);
 
 function getSettingsMap(db = getDb()) {
   const rows = db.prepare('SELECT key, value FROM platform_settings').all();
@@ -193,4 +215,15 @@ function getSettingsMap(db = getDb()) {
   return map;
 }
 
-module.exports = { getDb, getSettingsMap, DB_PATH };
+function getPublicSettingsMap(db = getDb()) {
+  const full = getSettingsMap(db);
+  const safe = {};
+  for (const [k, v] of Object.entries(full)) {
+    if (PUBLIC_SETTING_KEYS.has(k)) {
+      safe[k] = v;
+    }
+  }
+  return safe;
+}
+
+module.exports = { getDb, getSettingsMap, getPublicSettingsMap, DB_PATH };

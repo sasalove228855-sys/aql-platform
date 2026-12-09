@@ -1,5 +1,5 @@
 const express = require('express');
-const { getDb, getSettingsMap } = require('../db/database');
+const { getDb, getPublicSettingsMap: getSettingsMap } = require('../db/database');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
 
 const router = express.Router();

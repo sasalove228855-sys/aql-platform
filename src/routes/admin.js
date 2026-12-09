@@ -1,9 +1,16 @@
 const express = require('express');
-const { getDb, getSettingsMap } = require('../db/database');
+const { getDb, getSettingsMap, getPublicSettingsMap } = require('../db/database');
 const { requireAuth, requireRole, revokeAllUserSessions } = require('../middleware/auth');
 const { getClientIp } = require('../middleware/rateLimit');
 const { hashPassword } = require('../utils/password');
 const { logSecurityEvent, resetUserDevices } = require('../utils/security');
+const {
+  notifyPaymentReviewed,
+  sendTelegram,
+  sendWhatsApp,
+  sendSMS,
+  maskSecret,
+} = require('../utils/notifications');
 
 const router = express.Router();
 
@@ -61,7 +68,7 @@ router.get('/dashboard', (_req, res) => {
       enrollmentsCount,
       blockedDevicesCount,
     },
-    settings: getSettingsMap(db),
+    settings: getPublicSettingsMap(db),
   });
 });
 
@@ -166,6 +173,12 @@ router.post('/payments/:id/review', (req, res) => {
     ipAddress: getClientIp(req),
     details: `${action === 'approve' ? 'قبول' : 'رفض'} طلب الدفع #${paymentId} (${payment.method} — ${payment.amount_egp} ج.م)`,
   });
+
+  const student = db.prepare('SELECT id, full_name, email, phone FROM users WHERE id = ?').get(payment.student_id);
+  const course = db.prepare('SELECT id, title, code FROM courses WHERE id = ?').get(payment.course_id);
+  if (student && course) {
+    notifyPaymentReviewed({ student, course, payment, action, adminNote: note });
+  }
 
   const updated = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
   res.json({
@@ -389,7 +402,7 @@ router.post('/enrollments', (req, res) => {
 
 // Payment & Security Settings
 router.get('/settings', (_req, res) => {
-  res.json({ settings: getSettingsMap() });
+  res.json({ settings: getPublicSettingsMap() });
 });
 
 router.put('/settings', (req, res) => {
@@ -433,7 +446,149 @@ router.put('/settings', (req, res) => {
 
   res.json({
     message: 'تم حفظ إعدادات الدفع والحماية بنجاح',
-    settings: getSettingsMap(db),
+    settings: getPublicSettingsMap(db),
+  });
+});
+
+// Notification Center: Telegram + WhatsApp + SMS config (masked secrets) & delivery logs
+router.get('/notifications', (_req, res) => {
+  const db = getDb();
+  const s = getSettingsMap(db);
+
+  const configView = {
+    notify_telegram_enabled: s.notify_telegram_enabled === 'true',
+    telegram_bot_token_masked: maskSecret(s.telegram_bot_token),
+    has_telegram_token: Boolean(s.telegram_bot_token),
+    telegram_chat_id: s.telegram_chat_id || '',
+
+    notify_whatsapp_enabled: s.notify_whatsapp_enabled === 'true',
+    whatsapp_provider: s.whatsapp_provider || 'meta_cloud',
+    whatsapp_phone_number_id: s.whatsapp_phone_number_id || '',
+    whatsapp_api_url: s.whatsapp_api_url || '',
+    whatsapp_access_token_masked: maskSecret(s.whatsapp_access_token),
+    has_whatsapp_token: Boolean(s.whatsapp_access_token),
+    whatsapp_admin_phone: s.whatsapp_admin_phone || s.support_whatsapp || '',
+
+    notify_sms_enabled: s.notify_sms_enabled === 'true',
+    sms_provider: s.sms_provider || 'twilio',
+    sms_account_sid: s.sms_account_sid || '',
+    sms_auth_token_masked: maskSecret(s.sms_auth_token),
+    has_sms_token: Boolean(s.sms_auth_token),
+    sms_sender_id: s.sms_sender_id || 'AqlPlatform',
+    sms_custom_url: s.sms_custom_url || '',
+    sms_admin_phone: s.sms_admin_phone || '',
+  };
+
+  const logs = db
+    .prepare('SELECT * FROM notification_logs ORDER BY id DESC LIMIT 80')
+    .all();
+
+  const summary = {
+    sentCount: db.prepare("SELECT COUNT(*) AS cnt FROM notification_logs WHERE status = 'sent'").get().cnt,
+    failedCount: db.prepare("SELECT COUNT(*) AS cnt FROM notification_logs WHERE status = 'failed'").get().cnt,
+    telegramSent: db
+      .prepare("SELECT COUNT(*) AS cnt FROM notification_logs WHERE channel = 'telegram' AND status = 'sent'")
+      .get().cnt,
+    whatsappSent: db
+      .prepare("SELECT COUNT(*) AS cnt FROM notification_logs WHERE channel = 'whatsapp' AND status = 'sent'")
+      .get().cnt,
+    smsSent: db
+      .prepare("SELECT COUNT(*) AS cnt FROM notification_logs WHERE channel = 'sms' AND status = 'sent'")
+      .get().cnt,
+  };
+
+  res.json({ config: configView, logs, summary });
+});
+
+router.put('/notifications/settings', (req, res) => {
+  const body = req.body || {};
+  const db = getDb();
+
+  const plainKeys = [
+    'telegram_chat_id',
+    'whatsapp_provider',
+    'whatsapp_phone_number_id',
+    'whatsapp_api_url',
+    'whatsapp_admin_phone',
+    'sms_provider',
+    'sms_account_sid',
+    'sms_sender_id',
+    'sms_custom_url',
+    'sms_admin_phone',
+  ];
+
+  const boolKeys = [
+    'notify_telegram_enabled',
+    'notify_whatsapp_enabled',
+    'notify_sms_enabled',
+  ];
+
+  const secretKeys = [
+    'telegram_bot_token',
+    'whatsapp_access_token',
+    'sms_auth_token',
+  ];
+
+  const upsert = db.prepare(`
+    INSERT INTO platform_settings (key, value, updated_at)
+    VALUES (?, ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+  `);
+
+  for (const key of plainKeys) {
+    if (body[key] !== undefined) {
+      upsert.run(key, String(body[key]).trim());
+    }
+  }
+
+  for (const key of boolKeys) {
+    if (body[key] !== undefined) {
+      const truthy = body[key] === true || body[key] === 'true' || body[key] === '1';
+      upsert.run(key, truthy ? 'true' : 'false');
+    }
+  }
+
+  // Only overwrite secret tokens when a non-empty new value is explicitly provided
+  for (const key of secretKeys) {
+    if (body[key] !== undefined && String(body[key]).trim() !== '') {
+      upsert.run(key, String(body[key]).trim());
+    }
+  }
+
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: 'settings_updated',
+    ipAddress: getClientIp(req),
+    details: 'تم تحديث إعدادات الإشعارات الفورية (تيليجرام / واتساب / SMS)',
+  });
+
+  res.json({ message: 'تم حفظ إعدادات قنوات الإشعارات بنجاح' });
+});
+
+router.post('/notifications/test', async (req, res) => {
+  const { channel, recipient } = req.body || {};
+  if (!['telegram', 'whatsapp', 'sms'].includes(channel)) {
+    return res.status(400).json({ error: 'يرجى تحديد قناة صحيحة (telegram أو whatsapp أو sms)' });
+  }
+
+  const testMessage = `رسالة اختبار فورية من منصة عقل (كلية الأعمال) ✅ — القناة تعمل بنجاح (${new Date().toLocaleString('ar-EG')}).`;
+
+  let result;
+  if (channel === 'telegram') {
+    result = await sendTelegram({ message: testMessage, eventType: 'admin_test', force: true });
+  } else if (channel === 'whatsapp') {
+    result = await sendWhatsApp({ to: recipient, message: testMessage, eventType: 'admin_test', force: true });
+  } else {
+    result = await sendSMS({ to: recipient, message: testMessage, eventType: 'admin_test', force: true });
+  }
+
+  if (result.status === 'sent') {
+    return res.json({ message: 'تم إرسال الرسالة التجريبية بنجاح!', result });
+  }
+
+  return res.status(400).json({
+    error: `تعذر إرسال رسالة الاختبار: ${result.error || result.reason || 'خطأ غير معروف'}`,
+    result,
   });
 });
 

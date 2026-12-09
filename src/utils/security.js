@@ -1,4 +1,5 @@
 const { getDb, getSettingsMap } = require('../db/database');
+const { notifyDeviceBlocked } = require('./notifications');
 const config = require('../config');
 
 function logSecurityEvent({ userId = null, eventType, ipAddress = '', deviceId = '', details = '' }) {
@@ -64,6 +65,7 @@ function verifyAndRegisterDevice({ user, deviceId, deviceLabel, userAgent, ipAdd
       deviceId: cleanDeviceId,
       details: `محاولة دخول مرفوضة من جهاز جديد (${deviceLabel || 'غير معروف'}) — الحد الأقصى ${maxDevices} جهاز`,
     });
+    notifyDeviceBlocked({ user, deviceLabel: deviceLabel || 'غير معروف', ipAddress, maxDevices });
     return {
       allowed: false,
       code: 'DEVICE_LIMIT_REACHED',
