@@ -106,7 +106,7 @@ export async function renderLandingView(container) {
             ${
               state.user
                 ? `<a href="${state.user.role === 'admin' ? '#/admin' : state.user.role === 'instructor' ? '#/instructor' : '#/student'}" class="btn btn--secondary btn--lg">الانتقال إلى لوحتي</a>`
-                : `<a href="#/auth" class="btn btn--secondary btn--lg">دخول / تجربة المنصة</a>`
+                : `<a href="#/auth" class="btn btn--secondary btn--lg">${state.demoMode ? 'دخول / تجربة المنصة' : 'تسجيل الدخول / حساب جديد'}</a>`
             }
           </div>
           <div class="hero-metrics num">
@@ -321,12 +321,32 @@ export async function renderCourseDetailView(container, courseId) {
         `;
       }
 
+      const videoUrl = String(activeLesson.video_url || '').trim();
+      const isEmbedUrl =
+        videoUrl.includes('youtube.com/embed') ||
+        videoUrl.includes('player.vimeo.com') ||
+        videoUrl.includes('mediadelivery.net/embed') ||
+        videoUrl.includes('cloudflarestream.com');
+      const isDirectVideo = /\.(mp4|webm|ogg)(\?.*)?$/i.test(videoUrl);
+
+      const watermarkOn = state.settings?.watermark_enabled !== 'false' && Boolean(state.user);
+      const watermarkText = state.user
+        ? `${state.user.full_name} • ${state.user.phone || state.user.email} • #${state.user.id}`
+        : '';
+
       return `
         <div class="lesson-stage">
-          <div class="video-shell">
+          <div class="video-shell" id="protected-video-shell">
             ${
-              activeLesson.video_url && activeLesson.video_url.includes('youtube.com/embed')
-                ? `<iframe src="${esc(activeLesson.video_url)}" title="${esc(activeLesson.title)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`
+              watermarkOn
+                ? `<div class="video-watermark" id="dynamic-video-watermark" style="top:14%;left:12%;">${esc(watermarkText)}</div>`
+                : ''
+            }
+            ${
+              isEmbedUrl
+                ? `<iframe src="${esc(videoUrl)}" title="${esc(activeLesson.title)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`
+                : isDirectVideo
+                ? `<video src="${esc(videoUrl)}" controls controlsList="nodownload noplaybackrate" disablePictureInPicture oncontextmenu="return false;"></video>`
                 : `
                   <div class="lecture-board">
                     <div>
@@ -612,6 +632,37 @@ export async function renderCourseDetailView(container, courseId) {
         showToast(err.message, 'error');
       }
     });
+
+    // Deter context menu on lecture player & animate moving student watermark
+    const shell = container.querySelector('#protected-video-shell');
+    if (shell) {
+      shell.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+    if (window.__aqlWatermarkTimer) {
+      clearInterval(window.__aqlWatermarkTimer);
+      window.__aqlWatermarkTimer = null;
+    }
+    const wm = container.querySelector('#dynamic-video-watermark');
+    if (wm) {
+      const positions = [
+        { top: '12%', left: '10%' },
+        { top: '74%', left: '54%' },
+        { top: '18%', left: '58%' },
+        { top: '72%', left: '12%' },
+        { top: '44%', left: '34%' },
+      ];
+      let step = 0;
+      window.__aqlWatermarkTimer = setInterval(() => {
+        if (!document.body.contains(wm)) {
+          clearInterval(window.__aqlWatermarkTimer);
+          window.__aqlWatermarkTimer = null;
+          return;
+        }
+        step = (step + 1) % positions.length;
+        wm.style.top = positions[step].top;
+        wm.style.left = positions[step].left;
+      }, 5500);
+    }
   };
 
   draw();

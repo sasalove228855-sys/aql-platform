@@ -1,7 +1,9 @@
 const express = require('express');
 const { getDb, getSettingsMap } = require('../db/database');
-const { requireAuth, requireRole } = require('../middleware/auth');
+const { requireAuth, requireRole, revokeAllUserSessions } = require('../middleware/auth');
+const { getClientIp } = require('../middleware/rateLimit');
 const { hashPassword } = require('../utils/password');
+const { logSecurityEvent, resetUserDevices } = require('../utils/security');
 
 const router = express.Router();
 
@@ -41,6 +43,9 @@ router.get('/dashboard', (_req, res) => {
     .get().cnt;
   const coursesCount = db.prepare('SELECT COUNT(*) AS cnt FROM courses').get().cnt;
   const enrollmentsCount = db.prepare('SELECT COUNT(*) AS cnt FROM enrollments').get().cnt;
+  const blockedDevicesCount = db
+    .prepare("SELECT COUNT(*) AS cnt FROM security_logs WHERE event_type = 'device_blocked'")
+    .get().cnt;
 
   res.json({
     stats: {
@@ -54,6 +59,7 @@ router.get('/dashboard', (_req, res) => {
       instructorsCount,
       coursesCount,
       enrollmentsCount,
+      blockedDevicesCount,
     },
     settings: getSettingsMap(db),
   });
@@ -145,7 +151,6 @@ router.post('/payments/:id/review', (req, res) => {
         VALUES (?, ?, ?)
       `).run(payment.student_id, payment.course_id, paymentId);
     } else {
-      // If previously approved by mistake and later rejected, remove that payment's enrollment
       db.prepare('DELETE FROM enrollments WHERE payment_id = ?').run(paymentId);
     }
 
@@ -154,6 +159,13 @@ router.post('/payments/:id/review', (req, res) => {
     db.exec('ROLLBACK');
     throw err;
   }
+
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: action === 'approve' ? 'payment_approved' : 'payment_rejected',
+    ipAddress: getClientIp(req),
+    details: `${action === 'approve' ? 'قبول' : 'رفض'} طلب الدفع #${paymentId} (${payment.method} — ${payment.amount_egp} ج.م)`,
+  });
 
   const updated = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
   res.json({
@@ -165,7 +177,7 @@ router.post('/payments/:id/review', (req, res) => {
   });
 });
 
-// Users management
+// Users management (with bound devices visibility)
 router.get('/users', (req, res) => {
   const { role } = req.query;
   const db = getDb();
@@ -177,7 +189,9 @@ router.get('/users', (req, res) => {
       SELECT
         u.id, u.full_name, u.email, u.phone, u.role, u.academic_year, u.department, u.bio, u.is_active, u.created_at,
         (SELECT COUNT(*) FROM enrollments e WHERE e.student_id = u.id) AS enrollments_count,
-        (SELECT COUNT(*) FROM courses c WHERE c.instructor_id = u.id) AS courses_count
+        (SELECT COUNT(*) FROM courses c WHERE c.instructor_id = u.id) AS courses_count,
+        (SELECT COUNT(*) FROM user_devices ud WHERE ud.user_id = u.id) AS devices_count,
+        (SELECT GROUP_CONCAT(ud.device_label, '، ') FROM user_devices ud WHERE ud.user_id = u.id) AS device_labels
       FROM users u
       ${where}
       ORDER BY CASE u.role WHEN 'admin' THEN 0 WHEN 'instructor' THEN 1 ELSE 2 END, u.created_at DESC
@@ -187,7 +201,21 @@ router.get('/users', (req, res) => {
   res.json({ users });
 });
 
-// Admin creates a new user (e.g., new Instructor or Admin or Student)
+// Reset bound devices & revoke sessions for a user (e.g. student changed phone)
+router.post('/users/:id/reset-devices', (req, res) => {
+  const userId = Number(req.params.id);
+  const db = getDb();
+  const target = db.prepare('SELECT id, full_name FROM users WHERE id = ?').get(userId);
+  if (!target) return res.status(404).json({ error: 'المستخدم غير موجود' });
+
+  const removed = resetUserDevices(userId, req.user.id, getClientIp(req));
+  res.json({
+    message: `تم فك ارتباط الأجهزة (${removed}) وإنهاء الجلسات النشطة للطالب ${target.full_name}`,
+    removed,
+  });
+});
+
+// Admin creates a new user
 router.post('/users', (req, res) => {
   const { full_name, email, phone, password, role, academic_year, department, bio } = req.body || {};
 
@@ -198,8 +226,8 @@ router.post('/users', (req, res) => {
   if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     return res.status(400).json({ error: 'البريد الإلكتروني غير صالح' });
   }
-  if (!password || String(password).length < 6) {
-    return res.status(400).json({ error: 'كلمة المرور يجب أن تكون ٦ أحرف على الأقل' });
+  if (!password || String(password).length < 8) {
+    return res.status(400).json({ error: 'كلمة المرور يجب أن تكون ٨ أحرف على الأقل' });
   }
   if (!['admin', 'instructor', 'student'].includes(role)) {
     return res.status(400).json({ error: 'الدور الوظيفي غير صالح' });
@@ -233,6 +261,13 @@ router.post('/users', (req, res) => {
     )
     .get(info.lastInsertRowid);
 
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: 'user_created',
+    ipAddress: getClientIp(req),
+    details: `إنشاء حساب جديد (${role}): ${created.full_name}`,
+  });
+
   res.status(201).json({ message: 'تم إنشاء الحساب بنجاح', user: created });
 });
 
@@ -254,7 +289,51 @@ router.patch('/users/:id', (req, res) => {
 
   db.prepare('UPDATE users SET is_active = ?, role = ? WHERE id = ?').run(nextActive, nextRole, userId);
 
+  if (!nextActive) {
+    revokeAllUserSessions(userId);
+  }
+
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: nextActive ? 'user_activated' : 'user_suspended',
+    ipAddress: getClientIp(req),
+    details: `${nextActive ? 'تفعيل' : 'إيقاف'} حساب: ${target.full_name}`,
+  });
+
   res.json({ message: 'تم تحديث حالة المستخدم بنجاح' });
+});
+
+// Security Audit Log & Protection Summary
+router.get('/security-logs', (_req, res) => {
+  const db = getDb();
+  const logs = db
+    .prepare(`
+      SELECT
+        sl.*,
+        u.full_name AS user_name,
+        u.email AS user_email,
+        u.role AS user_role
+      FROM security_logs sl
+      LEFT JOIN users u ON u.id = sl.user_id
+      ORDER BY sl.id DESC
+      LIMIT 100
+    `)
+    .all();
+
+  const summary = {
+    activeSessions: db
+      .prepare("SELECT COUNT(*) AS cnt FROM user_sessions WHERE is_revoked = 0 AND expires_at > datetime('now')")
+      .get().cnt,
+    boundDevices: db.prepare('SELECT COUNT(*) AS cnt FROM user_devices').get().cnt,
+    blockedAttempts: db
+      .prepare("SELECT COUNT(*) AS cnt FROM security_logs WHERE event_type = 'device_blocked'")
+      .get().cnt,
+    failedLogins: db
+      .prepare("SELECT COUNT(*) AS cnt FROM security_logs WHERE event_type = 'login_failed'")
+      .get().cnt,
+  };
+
+  res.json({ logs, summary });
 });
 
 // All courses oversight
@@ -308,7 +387,7 @@ router.post('/enrollments', (req, res) => {
   res.status(201).json({ message: 'تم تفعيل اشتراك الطالب في المقرر يدوياً بنجاح' });
 });
 
-// Payment Gateway Settings (Vodafone Cash & InstaPay)
+// Payment & Security Settings
 router.get('/settings', (_req, res) => {
   res.json({ settings: getSettingsMap() });
 });
@@ -321,6 +400,8 @@ router.put('/settings', (req, res) => {
     'instapay_name',
     'support_whatsapp',
     'platform_announcement',
+    'max_student_devices',
+    'watermark_enabled',
   ];
 
   const db = getDb();
@@ -332,12 +413,26 @@ router.put('/settings', (req, res) => {
 
   for (const key of allowedKeys) {
     if (req.body && req.body[key] !== undefined) {
-      stmt.run(key, String(req.body[key]).trim());
+      let val = String(req.body[key]).trim();
+      if (key === 'max_student_devices') {
+        val = String(Math.min(5, Math.max(1, Number(val) || 1)));
+      }
+      if (key === 'watermark_enabled') {
+        val = val === 'false' || val === '0' ? 'false' : 'true';
+      }
+      stmt.run(key, val);
     }
   }
 
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: 'settings_updated',
+    ipAddress: getClientIp(req),
+    details: 'تم تحديث إعدادات الدفع والحماية بالمنصة',
+  });
+
   res.json({
-    message: 'تم حفظ إعدادات فودافون كاش وإنستا باي بنجاح',
+    message: 'تم حفظ إعدادات الدفع والحماية بنجاح',
     settings: getSettingsMap(db),
   });
 });

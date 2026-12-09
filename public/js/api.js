@@ -1,4 +1,5 @@
 const TOKEN_KEY = 'aql_auth_token';
+const DEVICE_KEY = 'aql_device_id';
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
@@ -12,9 +13,42 @@ export function setToken(token) {
   }
 }
 
+export function getDeviceId() {
+  let id = localStorage.getItem(DEVICE_KEY);
+  if (!id || id.length < 12) {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      id = `dev_${window.crypto.randomUUID()}`;
+    } else {
+      id = `dev_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+    }
+    localStorage.setItem(DEVICE_KEY, id);
+  }
+  return id;
+}
+
+export function getDeviceLabel() {
+  const ua = navigator.userAgent || '';
+  let browser = 'Browser';
+  if (ua.includes('Edg/')) browser = 'Edge';
+  else if (ua.includes('Chrome/')) browser = 'Chrome';
+  else if (ua.includes('Firefox/')) browser = 'Firefox';
+  else if (ua.includes('Safari/')) browser = 'Safari';
+
+  let os = 'Device';
+  if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  return `${browser} - ${os}`;
+}
+
 export async function apiRequest(path, options = {}) {
   const headers = {
     'Content-Type': 'application/json',
+    'X-Device-Id': getDeviceId(),
+    'X-Device-Label': getDeviceLabel(),
     ...(options.headers || {}),
   };
 
@@ -26,7 +60,10 @@ export async function apiRequest(path, options = {}) {
   const response = await fetch(path, {
     ...options,
     headers,
-    body: options.body !== undefined && typeof options.body !== 'string' ? JSON.stringify(options.body) : options.body,
+    body:
+      options.body !== undefined && typeof options.body !== 'string'
+        ? JSON.stringify(options.body)
+        : options.body,
   });
 
   const data = await response.json().catch(() => ({}));

@@ -13,6 +13,24 @@ import {
   showToast,
 } from '../ui.js';
 
+const SECURITY_EVENT_LABELS = {
+  login_success: ['دخول ناجح', 'badge--success'],
+  login_failed: ['محاولة دخول فاشلة', 'badge--danger'],
+  login_suspended: ['دخول لحساب موقوف', 'badge--danger'],
+  device_registered: ['ربط جهاز جديد', 'badge--emerald'],
+  device_blocked: ['منع دخول من جهاز غير مصرح', 'badge--danger'],
+  devices_reset: ['فك ارتباط الأجهزة', 'badge--gold'],
+  password_changed: ['تغيير كلمة المرور', 'badge--emerald'],
+  payment_approved: ['اعتماد دفع', 'badge--success'],
+  payment_rejected: ['رفض دفع', 'badge--warn'],
+  register_success: ['تسجيل طالب جديد', 'badge--neutral'],
+  user_created: ['إنشاء حساب', 'badge--neutral'],
+  user_suspended: ['إيقاف حساب', 'badge--danger'],
+  user_activated: ['تفعيل حساب', 'badge--success'],
+  settings_updated: ['تحديث الإعدادات', 'badge--gold'],
+  logout: ['تسجيل خروج', 'badge--neutral'],
+};
+
 export async function renderAdminView(container, onSettingsChanged) {
   if (!state.user || state.user.role !== 'admin') {
     showToast('هذه اللوحة مخصصة لمدير النظام (الأدمن) فقط', 'error');
@@ -20,7 +38,7 @@ export async function renderAdminView(container, onSettingsChanged) {
     return;
   }
 
-  let activeTab = 'payments'; // 'payments' | 'users' | 'courses' | 'settings'
+  let activeTab = 'payments'; // 'payments' | 'users' | 'courses' | 'security' | 'settings'
   let payStatusFilter = 'all';
   let payMethodFilter = 'all';
   let userRoleFilter = 'all';
@@ -30,6 +48,8 @@ export async function renderAdminView(container, onSettingsChanged) {
   let payments = [];
   let users = [];
   let courses = [];
+  let securityLogs = [];
+  let securitySummary = {};
 
   container.innerHTML = renderLoading('جاري تحميل لوحة إدارة منصة عقل...');
 
@@ -41,11 +61,12 @@ export async function renderAdminView(container, onSettingsChanged) {
     const userParams = new URLSearchParams();
     if (userRoleFilter !== 'all') userParams.set('role', userRoleFilter);
 
-    const [dashRes, payRes, usersRes, coursesRes] = await Promise.all([
+    const [dashRes, payRes, usersRes, coursesRes, secRes] = await Promise.all([
       apiRequest('/api/admin/dashboard'),
       apiRequest(`/api/admin/payments?${payParams.toString()}`),
       apiRequest(`/api/admin/users?${userParams.toString()}`),
       apiRequest('/api/admin/courses'),
+      apiRequest('/api/admin/security-logs'),
     ]);
 
     stats = dashRes.stats || {};
@@ -54,6 +75,8 @@ export async function renderAdminView(container, onSettingsChanged) {
     payments = payRes.payments || [];
     users = usersRes.users || [];
     courses = coursesRes.courses || [];
+    securityLogs = secRes.logs || [];
+    securitySummary = secRes.summary || {};
   };
 
   try {
@@ -146,8 +169,8 @@ export async function renderAdminView(container, onSettingsChanged) {
             </div>
           </div>
           <div class="field">
-            <label for="u-pass">كلمة المرور</label>
-            <input class="input" id="u-pass" name="password" type="password" minlength="6" required placeholder="٦ أحرف على الأقل" />
+            <label for="u-pass">كلمة المرور (٨ أحرف على الأقل)</label>
+            <input class="input" id="u-pass" name="password" type="password" minlength="8" required placeholder="٨ أحرف على الأقل" />
           </div>
           <div style="display:flex;justify-content:flex-end;gap:10px;">
             <button type="button" class="btn btn--secondary" id="u-cancel">إلغاء</button>
@@ -183,9 +206,9 @@ export async function renderAdminView(container, onSettingsChanged) {
         <div class="container portal-header-inner">
           <div>
             <span class="badge badge--gold" style="margin-bottom:8px;">لوحة مدير النظام — أدمن منصة عقل</span>
-            <h1 style="font-size:1.65rem;">الإدارة المالية والأكاديمية</h1>
+            <h1 style="font-size:1.65rem;">الإدارة المالية والأكاديمية والأمان</h1>
             <p style="color:var(--ink-secondary);font-size:0.92rem;margin-top:4px;">
-              اعتماد إيصالات فودافون كاش وإنستا باي، تفعيل اشتراكات الطلاب، وإدارة المحاضرين والمقررات.
+              اعتماد إيصالات فودافون كاش وإنستا باي، مراقبة الأجهزة والجلسات، وإدارة المحاضرين والمقررات.
             </p>
           </div>
           <div class="actions-row">
@@ -196,6 +219,20 @@ export async function renderAdminView(container, onSettingsChanged) {
       </section>
 
       <div class="container">
+        ${
+          state.user.using_default_password
+            ? `
+              <div class="security-banner">
+                <div>
+                  <strong style="display:block;font-family:var(--font-display);">تنبيه أمني هام قبل الإطلاق الحقيقي</strong>
+                  <span style="font-size:0.86rem;">حساب الأدمن لا يزال يستخدم كلمة المرور الافتراضية. يُرجى تغييرها فوراً لحماية المنصة.</span>
+                </div>
+                <button type="button" class="btn btn--primary btn--sm" id="banner-goto-settings">تغيير كلمة المرور الآن</button>
+              </div>
+            `
+            : ''
+        }
+
         <div class="kpi-grid num">
           <div class="kpi-card">
             <div class="kpi-label">إجمالي الإيرادات المعتمدة</div>
@@ -213,9 +250,9 @@ export async function renderAdminView(container, onSettingsChanged) {
             <div class="kpi-sub">${stats.studentsCount || 0} طالب • ${stats.instructorsCount || 0} محاضر</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">المقررات والاشتراكات</div>
-            <div class="kpi-value">${stats.enrollmentsCount || 0}</div>
-            <div class="kpi-sub">اشتراك فعّال عبر ${stats.coursesCount || 0} مقررات</div>
+            <div class="kpi-label">حماية الأجهزة والمحتوى</div>
+            <div class="kpi-value">${securitySummary.boundDevices || 0}</div>
+            <div class="kpi-sub">جهاز مرتبط • ${securitySummary.blockedAttempts || 0} محاولة مشاركة مرفوضة</div>
           </div>
         </div>
 
@@ -224,13 +261,16 @@ export async function renderAdminView(container, onSettingsChanged) {
             مدفوعات فودافون كاش وإنستا باي <span class="tab-count">${stats.pendingPayments || 0} معلق</span>
           </button>
           <button type="button" class="tab-btn ${activeTab === 'users' ? 'is-active' : ''}" data-atab="users">
-            المستخدمون والصلاحيات <span class="tab-count">${users.length}</span>
+            المستخدمون والأجهزة <span class="tab-count">${users.length}</span>
           </button>
           <button type="button" class="tab-btn ${activeTab === 'courses' ? 'is-active' : ''}" data-atab="courses">
             المقررات والتفعيل اليدوي <span class="tab-count">${courses.length}</span>
           </button>
+          <button type="button" class="tab-btn ${activeTab === 'security' ? 'is-active' : ''}" data-atab="security">
+            الأمان وسجل الدخول <span class="tab-count">${securityLogs.length}</span>
+          </button>
           <button type="button" class="tab-btn ${activeTab === 'settings' ? 'is-active' : ''}" data-atab="settings">
-            إعدادات فودافون كاش وإنستا باي
+            إعدادات الدفع والحماية
           </button>
         </div>
 
@@ -239,6 +279,10 @@ export async function renderAdminView(container, onSettingsChanged) {
     `;
 
     container.querySelector('#admin-add-user-btn')?.addEventListener('click', openCreateUserModal);
+    container.querySelector('#banner-goto-settings')?.addEventListener('click', () => {
+      activeTab = 'settings';
+      draw();
+    });
     container.querySelectorAll('[data-atab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeTab = btn.dataset.atab;
@@ -250,6 +294,7 @@ export async function renderAdminView(container, onSettingsChanged) {
     if (activeTab === 'payments') renderPaymentsPanel(panel);
     else if (activeTab === 'users') renderUsersPanel(panel);
     else if (activeTab === 'courses') renderCoursesPanel(panel);
+    else if (activeTab === 'security') renderSecurityPanel(panel);
     else renderSettingsPanel(panel);
   };
 
@@ -312,13 +357,13 @@ export async function renderAdminView(container, onSettingsChanged) {
                           <small style="color:var(--ink-muted);">${esc(p.student_year || '')} • ${esc(p.student_phone)}</small>
                         </td>
                         <td>
-                          <strong style="display:block;font-size:0.88rem;">${esc(p.course_title)}</strong>
+                          <strong style="display:block;font-size:0.86rem;">${esc(p.course_title)}</strong>
                           <span class="num" style="color:var(--brand-emerald);font-weight:700;">${formatEGP(p.amount_egp)}</span>
                         </td>
                         <td>${paymentMethodBadge(p.method)}</td>
                         <td>
-                          <div class="mono" style="font-size:0.82rem;">${esc(p.sender_account)}</div>
-                          <div class="mono" style="font-size:0.78rem;color:var(--ink-muted);">Ref: ${esc(p.reference_code)}</div>
+                          <div class="mono" style="font-size:0.8rem;">${esc(p.sender_account)}</div>
+                          <div class="mono" style="font-size:0.76rem;color:var(--ink-muted);">Ref: ${esc(p.reference_code)}</div>
                           ${p.notes ? `<small style="color:var(--ink-secondary);display:block;margin-top:3px;">${esc(p.notes)}</small>` : ''}
                         </td>
                         <td>
@@ -403,6 +448,7 @@ export async function renderAdminView(container, onSettingsChanged) {
   };
 
   const renderUsersPanel = (panel) => {
+    const maxDev = Number(settings.max_student_devices) || 1;
     panel.innerHTML = `
       <div class="filter-bar">
         <div class="pill-group">
@@ -427,9 +473,9 @@ export async function renderAdminView(container, onSettingsChanged) {
               <th>الاسم والبريد</th>
               <th>الدور</th>
               <th>الفرقة / القسم</th>
-              <th>النشاط</th>
+              <th>الأجهزة المرتبطة</th>
               <th>الحالة</th>
-              <th>إجراء</th>
+              <th>الإجراءات</th>
             </tr>
           </thead>
           <tbody>
@@ -443,15 +489,30 @@ export async function renderAdminView(container, onSettingsChanged) {
                   </td>
                   <td>${roleBadgeHtml(u.role)}</td>
                   <td>${esc(u.academic_year || '—')} • ${esc(u.department || '—')}</td>
-                  <td class="num" style="font-size:0.84rem;color:var(--ink-secondary);">
-                    ${u.role === 'instructor' ? `${u.courses_count} مقررات` : u.role === 'student' ? `${u.enrollments_count} اشتراكات` : 'إدارة كاملة'}
+                  <td style="font-size:0.82rem;">
+                    ${
+                      u.role === 'student'
+                        ? `<strong class="num">${u.devices_count || 0}/${maxDev}</strong> ${
+                            u.device_labels ? `<div style="color:var(--ink-muted);font-size:0.75rem;">${esc(u.device_labels)}</div>` : ''
+                          }`
+                        : '<span class="field-hint">غير مقيد</span>'
+                    }
                   </td>
                   <td>${u.is_active ? '<span class="badge badge--success">نشط</span>' : '<span class="badge badge--danger">موقوف</span>'}</td>
                   <td>
                     ${
                       u.id === state.user.id
                         ? '<span class="field-hint">حسابك الحالي</span>'
-                        : `<button type="button" class="btn ${u.is_active ? 'btn--danger' : 'btn--success'} btn--sm" data-toggle-user="${u.id}" data-next="${u.is_active ? '0' : '1'}">${u.is_active ? 'إيقاف الحساب' : 'إعادة التفعيل'}</button>`
+                        : `
+                          <div class="actions-row">
+                            ${
+                              u.role === 'student'
+                                ? `<button type="button" class="btn btn--secondary btn--sm" data-reset-dev="${u.id}" title="فك ارتباط الأجهزة المسجلة للطالب">فك ربط الأجهزة</button>`
+                                : ''
+                            }
+                            <button type="button" class="btn ${u.is_active ? 'btn--danger' : 'btn--success'} btn--sm" data-toggle-user="${u.id}" data-next="${u.is_active ? '0' : '1'}">${u.is_active ? 'إيقاف' : 'تفعيل'}</button>
+                          </div>
+                        `
                     }
                   </td>
                 </tr>
@@ -468,6 +529,21 @@ export async function renderAdminView(container, onSettingsChanged) {
         userRoleFilter = btn.dataset.urole;
         await loadAll();
         draw();
+      });
+    });
+
+    panel.querySelectorAll('[data-reset-dev]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await apiRequest(`/api/admin/users/${btn.dataset.resetDev}/reset-devices`, {
+            method: 'POST',
+          });
+          showToast(res.message, 'success');
+          await loadAll();
+          draw();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
       });
     });
 
@@ -583,51 +659,162 @@ export async function renderAdminView(container, onSettingsChanged) {
     });
   };
 
+  const renderSecurityPanel = (panel) => {
+    panel.innerHTML = `
+      <div class="kpi-grid num" style="margin-bottom:20px;">
+        <div class="kpi-card">
+          <div class="kpi-label">الجلسات النشطة الآن</div>
+          <div class="kpi-value">${securitySummary.activeSessions || 0}</div>
+          <div class="kpi-sub">جلسات JWT موثقة</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">الأجهزة المرتبطة</div>
+          <div class="kpi-value">${securitySummary.boundDevices || 0}</div>
+          <div class="kpi-sub">الحد الأقصى للطالب: ${esc(settings.max_student_devices || '1')} جهاز</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">محاولات مشاركة مرفوضة</div>
+          <div class="kpi-value" style="color:${securitySummary.blockedAttempts ? 'var(--status-danger)' : 'var(--status-success)'};">${securitySummary.blockedAttempts || 0}</div>
+          <div class="kpi-sub">تم حظرها تلقائياً</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">محاولات دخول خاطئة</div>
+          <div class="kpi-value">${securitySummary.failedLogins || 0}</div>
+          <div class="kpi-sub">محمية بـ Rate Limiting</div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>الحدث</th>
+              <th>المستخدم</th>
+              <th>التفاصيل</th>
+              <th>عنوان IP</th>
+              <th>التوقيت</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              !securityLogs.length
+                ? `<tr><td colspan="5" style="text-align:center;color:var(--ink-muted);padding:28px;">لا توجد أحداث أمنية مسجلة بعد.</td></tr>`
+                : securityLogs
+                    .map((log) => {
+                      const [label, cls] = SECURITY_EVENT_LABELS[log.event_type] || [
+                        log.event_type,
+                        'badge--neutral',
+                      ];
+                      return `
+                        <tr>
+                          <td><span class="badge ${cls}">${esc(label)}</span></td>
+                          <td>
+                            ${
+                              log.user_name
+                                ? `<strong>${esc(log.user_name)}</strong><div class="mono" style="font-size:0.75rem;color:var(--ink-muted);">${esc(log.user_email || '')}</div>`
+                                : '<span class="field-hint">زائر / غير مسجل</span>'
+                            }
+                          </td>
+                          <td style="font-size:0.84rem;color:var(--ink-secondary);">${esc(log.details)}</td>
+                          <td class="mono" style="font-size:0.78rem;color:var(--ink-muted);">${esc(log.ip_address || '—')}</td>
+                          <td style="font-size:0.78rem;color:var(--ink-muted);white-space:nowrap;">${formatDate(log.created_at)}</td>
+                        </tr>
+                      `;
+                    })
+                    .join('')
+            }
+          </tbody>
+        </table>
+      </div>
+    `;
+  };
+
   const renderSettingsPanel = (panel) => {
     panel.innerHTML = `
-      <div class="card card-pad" style="max-width:740px;">
-        <h2 style="font-size:1.2rem;margin-bottom:6px;">إعدادات استلام المدفوعات (فودافون كاش وإنستا باي)</h2>
-        <p style="font-size:0.88rem;color:var(--ink-secondary);margin-bottom:20px;">
-          تظهر هذه البيانات مباشرة لجميع الطلاب في نافذة الدفع عند الاشتراك في أي مقرر.
-        </p>
+      <div class="auth-layout">
+        <div class="card card-pad">
+          <h2 style="font-size:1.2rem;margin-bottom:6px;">إعدادات فودافون كاش وإنستا باي والحماية</h2>
+          <p style="font-size:0.86rem;color:var(--ink-secondary);margin-bottom:20px;">
+            تُطبّق هذه الإعدادات فوراً على شاشة الدفع ومشغّل المحاضرات وسياسة الأجهزة.
+          </p>
 
-        <form id="admin-settings-form" class="form-grid">
-          <div class="form-grid form-grid--2">
+          <form id="admin-settings-form" class="form-grid">
+            <div class="form-grid form-grid--2">
+              <div class="field">
+                <label for="s-vf-num">رقم محفظة فودافون كاش</label>
+                <input class="input mono" id="s-vf-num" name="vodafone_cash_number" required value="${esc(settings.vodafone_cash_number || '')}" />
+              </div>
+              <div class="field">
+                <label for="s-vf-name">اسم صاحب المحفظة</label>
+                <input class="input" id="s-vf-name" name="vodafone_cash_name" value="${esc(settings.vodafone_cash_name || '')}" />
+              </div>
+            </div>
+
+            <div class="form-grid form-grid--2">
+              <div class="field">
+                <label for="s-ip-ipa">عنوان إنستا باي (IPA)</label>
+                <input class="input mono" id="s-ip-ipa" name="instapay_ipa" required value="${esc(settings.instapay_ipa || '')}" />
+              </div>
+              <div class="field">
+                <label for="s-ip-name">اسم الحساب على إنستا باي</label>
+                <input class="input" id="s-ip-name" name="instapay_name" value="${esc(settings.instapay_name || '')}" />
+              </div>
+            </div>
+
+            <div class="form-grid form-grid--2">
+              <div class="field">
+                <label for="s-max-dev">الحد الأقصى للأجهزة لكل طالب</label>
+                <select class="select" id="s-max-dev" name="max_student_devices">
+                  ${[1, 2, 3]
+                    .map(
+                      (n) =>
+                        `<option value="${n}" ${Number(settings.max_student_devices || 1) === n ? 'selected' : ''}>${n === 1 ? 'جهاز واحد فقط (أقصى حماية)' : `${n} أجهزة`}</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="s-watermark">العلامة المائية المتحركة فوق المحاضرات</label>
+                <select class="select" id="s-watermark" name="watermark_enabled">
+                  <option value="true" ${settings.watermark_enabled !== 'false' ? 'selected' : ''}>مُفعّلة (اسم ورقم هاتف الطالب)</option>
+                  <option value="false" ${settings.watermark_enabled === 'false' ? 'selected' : ''}>معطّلة</option>
+                </select>
+              </div>
+            </div>
+
             <div class="field">
-              <label for="s-vf-num">رقم محفظة فودافون كاش</label>
-              <input class="input mono" id="s-vf-num" name="vodafone_cash_number" required value="${esc(settings.vodafone_cash_number || '')}" />
+              <label for="s-wa">رقم واتساب الدعم الفني</label>
+              <input class="input mono" id="s-wa" name="support_whatsapp" value="${esc(settings.support_whatsapp || '')}" />
+            </div>
+
+            <div class="field">
+              <label for="s-ann">شريط الإعلان العلوي للمنصة</label>
+              <input class="input" id="s-ann" name="platform_announcement" value="${esc(settings.platform_announcement || '')}" />
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn--primary btn--lg">حفظ إعدادات الدفع والحماية</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card card-pad">
+          <h2 style="font-size:1.2rem;margin-bottom:6px;">تغيير كلمة مرور الأدمن</h2>
+          <p style="font-size:0.86rem;color:var(--ink-secondary);margin-bottom:18px;">
+            للتشغيل الحقيقي، استبدل كلمة المرور الافتراضية بكلمة مرور قوية من ٨ أحرف على الأقل.
+          </p>
+          <form id="admin-password-form" class="form-grid">
+            <div class="field">
+              <label for="ap-cur">كلمة المرور الحالية</label>
+              <input class="input" id="ap-cur" name="current_password" type="password" required />
             </div>
             <div class="field">
-              <label for="s-vf-name">اسم صاحب محفظة فودافون كاش</label>
-              <input class="input" id="s-vf-name" name="vodafone_cash_name" value="${esc(settings.vodafone_cash_name || '')}" />
+              <label for="ap-new">كلمة المرور الجديدة</label>
+              <input class="input" id="ap-new" name="new_password" type="password" minlength="8" required placeholder="٨ أحرف على الأقل" />
             </div>
-          </div>
-
-          <div class="form-grid form-grid--2">
-            <div class="field">
-              <label for="s-ip-ipa">عنوان إنستا باي (IPA)</label>
-              <input class="input mono" id="s-ip-ipa" name="instapay_ipa" required value="${esc(settings.instapay_ipa || '')}" />
-            </div>
-            <div class="field">
-              <label for="s-ip-name">اسم الحساب على إنستا باي</label>
-              <input class="input" id="s-ip-name" name="instapay_name" value="${esc(settings.instapay_name || '')}" />
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="s-wa">رقم واتساب الدعم الفني</label>
-            <input class="input mono" id="s-wa" name="support_whatsapp" value="${esc(settings.support_whatsapp || '')}" />
-          </div>
-
-          <div class="field">
-            <label for="s-ann">شريط الإعلان العلوي للمنصة</label>
-            <input class="input" id="s-ann" name="platform_announcement" value="${esc(settings.platform_announcement || '')}" />
-          </div>
-
-          <div style="display:flex;justify-content:flex-end;">
-            <button type="submit" class="btn btn--primary btn--lg">حفظ إعدادات الدفع</button>
-          </div>
-        </form>
+            <button type="submit" class="btn btn--primary">تحديث كلمة مرور الأدمن</button>
+          </form>
+        </div>
       </div>
     `;
 
@@ -643,6 +830,24 @@ export async function renderAdminView(container, onSettingsChanged) {
         state.settings = res.settings;
         if (typeof onSettingsChanged === 'function') onSettingsChanged();
         showToast(res.message, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    panel.querySelector('#admin-password-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const fd = new FormData(form);
+      try {
+        const res = await apiRequest('/api/auth/change-password', {
+          method: 'POST',
+          body: Object.fromEntries(fd.entries()),
+        });
+        state.user.using_default_password = false;
+        showToast(res.message, 'success');
+        form.reset();
+        draw();
       } catch (err) {
         showToast(err.message, 'error');
       }

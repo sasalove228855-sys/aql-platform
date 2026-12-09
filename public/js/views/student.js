@@ -226,39 +226,64 @@ export async function renderStudentView(container, onProfileUpdated) {
       }
     } else {
       panel.innerHTML = `
-        <div class="card card-pad" style="max-width:640px;">
-          <h2 style="font-size:1.2rem;margin-bottom:14px;">تحديث بياناتي الأكاديمية</h2>
-          <form id="student-profile-form" class="form-grid">
-            <div class="field">
-              <label for="sp-name">الاسم الكامل</label>
-              <input class="input" id="sp-name" name="full_name" required value="${esc(state.user.full_name)}" />
-            </div>
-            <div class="field">
-              <label for="sp-phone">رقم الهاتف</label>
-              <input class="input mono" id="sp-phone" name="phone" value="${esc(state.user.phone || '')}" />
-            </div>
-            <div class="form-grid form-grid--2">
+        <div class="auth-layout">
+          <div class="card card-pad">
+            <h2 style="font-size:1.2rem;margin-bottom:14px;">تحديث بياناتي الأكاديمية</h2>
+            <form id="student-profile-form" class="form-grid">
               <div class="field">
-                <label for="sp-year">الفرقة الدراسية</label>
-                <select class="select" id="sp-year" name="academic_year">
-                  ${ACADEMIC_YEARS.map(
-                    (y) =>
-                      `<option value="${esc(y)}" ${state.user.academic_year === y ? 'selected' : ''}>${esc(y)}</option>`
-                  ).join('')}
-                </select>
+                <label for="sp-name">الاسم الكامل</label>
+                <input class="input" id="sp-name" name="full_name" required value="${esc(state.user.full_name)}" />
               </div>
               <div class="field">
-                <label for="sp-dept">القسم</label>
-                <select class="select" id="sp-dept" name="department">
-                  ${DEPARTMENTS.map(
-                    (d) =>
-                      `<option value="${esc(d)}" ${state.user.department === d ? 'selected' : ''}>${esc(d)}</option>`
-                  ).join('')}
-                </select>
+                <label for="sp-phone">رقم الهاتف</label>
+                <input class="input mono" id="sp-phone" name="phone" value="${esc(state.user.phone || '')}" />
               </div>
+              <div class="form-grid form-grid--2">
+                <div class="field">
+                  <label for="sp-year">الفرقة الدراسية</label>
+                  <select class="select" id="sp-year" name="academic_year">
+                    ${ACADEMIC_YEARS.map(
+                      (y) =>
+                        `<option value="${esc(y)}" ${state.user.academic_year === y ? 'selected' : ''}>${esc(y)}</option>`
+                    ).join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sp-dept">القسم</label>
+                  <select class="select" id="sp-dept" name="department">
+                    ${DEPARTMENTS.map(
+                      (d) =>
+                        `<option value="${esc(d)}" ${state.user.department === d ? 'selected' : ''}>${esc(d)}</option>`
+                    ).join('')}
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="btn btn--primary" style="justify-self:start;">حفظ التعديلات</button>
+            </form>
+          </div>
+
+          <div class="card card-pad">
+            <h2 style="font-size:1.2rem;margin-bottom:6px;">تأمين الحساب وكلمة المرور</h2>
+            <p style="font-size:0.86rem;color:var(--ink-secondary);margin-bottom:16px;">
+              تغيير كلمة المرور ينهي تلقائياً جميع الجلسات الأخرى لحماية حسابك.
+            </p>
+            <form id="student-password-form" class="form-grid">
+              <div class="field">
+                <label for="sp-cur-pass">كلمة المرور الحالية</label>
+                <input class="input" id="sp-cur-pass" name="current_password" type="password" required />
+              </div>
+              <div class="field">
+                <label for="sp-new-pass">كلمة المرور الجديدة (٨ أحرف على الأقل)</label>
+                <input class="input" id="sp-new-pass" name="new_password" type="password" minlength="8" required />
+              </div>
+              <button type="submit" class="btn btn--secondary" style="justify-self:start;">تحديث كلمة المرور</button>
+            </form>
+
+            <div class="security-notice" style="margin-top:20px;">
+              <strong style="display:block;margin-bottom:4px;">حماية الجهاز المرتبط:</strong>
+              حسابك محمي بسياسة الجهاز المعتمد لمنع مشاركة الحسابات. في حالة تبديل جهازك يرجى التواصل مع إدارة منصة عقل لإعادة ربط الجهاز الجديد.
             </div>
-            <button type="submit" class="btn btn--primary" style="justify-self:start;">حفظ التعديلات</button>
-          </form>
+          </div>
         </div>
       `;
 
@@ -274,6 +299,22 @@ export async function renderStudentView(container, onProfileUpdated) {
           if (typeof onProfileUpdated === 'function') onProfileUpdated();
           showToast(res.message, 'success');
           draw();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+
+      panel.querySelector('#student-password-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const fd = new FormData(form);
+        try {
+          const res = await apiRequest('/api/auth/change-password', {
+            method: 'POST',
+            body: Object.fromEntries(fd.entries()),
+          });
+          showToast(res.message, 'success');
+          form.reset();
         } catch (err) {
           showToast(err.message, 'error');
         }

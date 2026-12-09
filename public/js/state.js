@@ -24,7 +24,9 @@ export const COVER_OPTIONS = [
 
 export const state = {
   user: null,
+  devices: [],
   settings: {},
+  demoMode: false,
   loaded: false,
 };
 
@@ -33,19 +35,25 @@ export async function hydrateSession() {
     if (getToken()) {
       const data = await apiRequest('/api/auth/me');
       state.user = data.user;
+      state.devices = data.devices || [];
       state.settings = data.settings || {};
+      state.demoMode = Boolean(data.demo_mode);
     } else {
-      const data = await apiRequest('/api/payments/settings');
-      state.settings = data.settings || {};
+      const cfg = await apiRequest('/api/auth/config');
+      state.settings = cfg.settings || {};
+      state.demoMode = Boolean(cfg.demo_mode);
     }
   } catch {
     setToken('');
     state.user = null;
+    state.devices = [];
     try {
-      const data = await apiRequest('/api/payments/settings');
-      state.settings = data.settings || {};
+      const cfg = await apiRequest('/api/auth/config');
+      state.settings = cfg.settings || {};
+      state.demoMode = Boolean(cfg.demo_mode);
     } catch {
       state.settings = {};
+      state.demoMode = false;
     }
   } finally {
     state.loaded = true;
@@ -60,6 +68,7 @@ export function setSession(token, user) {
 export function clearSession() {
   setToken('');
   state.user = null;
+  state.devices = [];
 }
 
 export function getHomeRouteForRole(role) {

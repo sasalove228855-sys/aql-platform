@@ -1,3 +1,4 @@
+import { apiRequest } from './api.js';
 import { state, hydrateSession, clearSession } from './state.js';
 import { esc, roleLabel, showToast } from './ui.js';
 import { renderLandingView, renderCourseDetailView } from './views/landing.js';
@@ -23,7 +24,13 @@ function renderAnnouncement() {
 
 function renderHeader() {
   const hash = window.location.hash || '#/';
-  const links = [{ href: '#/', label: 'المقررات الدراسية', match: (h) => h === '#/' || h === '' || h.startsWith('#/course/') }];
+  const links = [
+    {
+      href: '#/',
+      label: 'المقررات الدراسية',
+      match: (h) => h === '#/' || h === '' || h.startsWith('#/course/'),
+    },
+  ];
 
   if (state.user) {
     if (state.user.role === 'student') {
@@ -33,7 +40,7 @@ function renderHeader() {
       links.push({ href: '#/instructor', label: 'لوحة المحاضر', match: (h) => h === '#/instructor' });
     }
     if (state.user.role === 'admin') {
-      links.push({ href: '#/admin', label: 'لوحة الأدمن والمدفوعات', match: (h) => h === '#/admin' });
+      links.push({ href: '#/admin', label: 'لوحة الأدمن والأمان', match: (h) => h === '#/admin' });
       links.push({ href: '#/instructor', label: 'استوديو المقررات', match: (h) => h === '#/instructor' });
     }
   }
@@ -57,16 +64,23 @@ function renderHeader() {
       <button type="button" class="btn btn--ghost btn--sm" id="logout-btn">خروج</button>
     `;
 
-    document.getElementById('logout-btn')?.addEventListener('click', () => {
+    document.getElementById('logout-btn')?.addEventListener('click', async () => {
+      try {
+        await apiRequest('/api/auth/logout', { method: 'POST' });
+      } catch {
+        // Proceed with local cleanup even if session already expired
+      }
       clearSession();
-      showToast('تم تسجيل الخروج بنجاح');
+      showToast('تم تسجيل الخروج وإنهاء الجلسة بأمان');
       renderHeader();
       window.location.hash = '#/';
       route();
     });
   } else {
     headerActions.innerHTML = `
-      <a href="#/auth" class="btn btn--primary btn--sm" id="header-login-btn">تسجيل الدخول / تجربة المنصة</a>
+      <a href="#/auth" class="btn btn--primary btn--sm" id="header-login-btn">${
+        state.demoMode ? 'تسجيل الدخول / تجربة المنصة' : 'تسجيل الدخول'
+      }</a>
     `;
   }
 }

@@ -644,6 +644,8 @@ function ensureDefaultSettings(db) {
     ['instapay_name', 'Aql Educational Platform — كلية الأعمال'],
     ['support_whatsapp', '01099887766'],
     ['platform_announcement', 'أهلاً بك في منصة عقل لكلية الأعمال — التفعيل عبر فودافون كاش وإنستا باي خلال دقائق بعد مراجعة الإيصال.'],
+    ['max_student_devices', '1'],
+    ['watermark_enabled', 'true'],
   ];
 
   const stmt = db.prepare(`

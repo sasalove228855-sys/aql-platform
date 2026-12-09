@@ -1,7 +1,9 @@
 const path = require('node:path');
 const express = require('express');
+const config = require('./config');
 const { seedIfEmpty } = require('./db/seed');
 const { UPLOADS_DIR } = require('./utils/uploads');
+const { createRateLimiter } = require('./middleware/rateLimit');
 
 const authRoutes = require('./routes/auth');
 const coursesRoutes = require('./routes/courses');
@@ -10,33 +12,83 @@ const instructorRoutes = require('./routes/instructor');
 const adminRoutes = require('./routes/admin');
 
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
 
-// Initialize database and seed realistic demo data on first boot
-seedIfEmpty(false);
+app.disable('x-powered-by');
+if (config.trustProxy) {
+  app.set('trust proxy', 1);
+}
+
+// Initialize database and optionally seed starter data on first boot
+if (config.seedDemoData) {
+  seedIfEmpty(false);
+} else {
+  const { getDb } = require('./db/database');
+  getDb();
+}
 
 app.use(express.json({ limit: '8mb' }));
 app.use(express.urlencoded({ extended: true, limit: '8mb' }));
 
-// Security headers
-app.use((_req, res, next) => {
+// Production HTTP security headers
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (config.isProduction && (req.secure || req.headers['x-forwarded-proto'] === 'https')) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   next();
 });
 
-// Serve static frontend and uploaded payment receipts
-app.use('/uploads', express.static(UPLOADS_DIR));
-app.use(express.static(path.join(__dirname, '..', 'public')));
-
-// API Routes
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', platform: 'منصة عقل — كلية الأعمال', timestamp: new Date().toISOString() });
+// Rate limiters for brute-force & spam protection
+const apiLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 180,
+  message: 'عدد الطلبات مرتفع جداً، يرجى الانتظار دقيقة ثم المحاولة مجدداً',
 });
 
+const authLimiter = createRateLimiter({
+  windowMs: 15 * 60_000,
+  max: 25,
+  message: 'تم تجاوز عدد محاولات تسجيل الدخول المسموحة، يرجى الانتظار ١٥ دقيقة لحماية حسابك',
+});
+
+const paymentSubmitLimiter = createRateLimiter({
+  windowMs: 15 * 60_000,
+  max: 15,
+  message: 'تم إرسال عدة طلبات دفع متتالية، يرجى الانتظار قليلاً قبل إعادة المحاولة',
+});
+
+// Serve static frontend and uploaded payment receipts
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d' }));
+app.use(
+  express.static(path.join(__dirname, '..', 'public'), {
+    maxAge: config.isProduction ? '1h' : 0,
+  })
+);
+
+// Health endpoint for uptime monitoring (PM2 / Docker / Load Balancers)
+app.get('/api/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    platform: 'منصة عقل — كلية الأعمال',
+    env: config.nodeEnv,
+    demo_mode: config.demoMode,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Mount API routes with layered rate limiting
+app.use('/api', apiLimiter);
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/courses', coursesRoutes);
-app.use('/api/payments', paymentsRoutes);
+app.use('/api/payments', (req, res, next) => {
+  if (req.method === 'POST') return paymentSubmitLimiter(req, res, next);
+  return next();
+}, paymentsRoutes);
 app.use('/api/instructor', instructorRoutes);
 app.use('/api/admin', adminRoutes);
 
@@ -56,6 +108,8 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'حدث خطأ داخلي في الخادم، يرجى المحاولة مرة أخرى' });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Aql Platform (منصة عقل — كلية الأعمال) running at http://localhost:${PORT}`);
+app.listen(config.port, '0.0.0.0', () => {
+  console.log(
+    `Aql Platform (منصة عقل) running on port ${config.port} [env=${config.nodeEnv}, demo_mode=${config.demoMode}, max_devices=${config.defaultMaxDevices}]`
+  );
 });

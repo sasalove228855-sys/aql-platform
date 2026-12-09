@@ -1,7 +1,15 @@
 const express = require('express');
 const { getDb, getSettingsMap } = require('../db/database');
 const { hashPassword, verifyPassword } = require('../utils/password');
-const { signToken, requireAuth } = require('../middleware/auth');
+const {
+  createSessionToken,
+  revokeSession,
+  revokeAllUserSessions,
+  requireAuth,
+} = require('../middleware/auth');
+const { getClientIp } = require('../middleware/rateLimit');
+const { logSecurityEvent, verifyAndRegisterDevice } = require('../utils/security');
+const config = require('../config');
 
 const router = express.Router();
 
@@ -33,6 +41,27 @@ function sanitizeUser(row) {
   };
 }
 
+function getDeviceMeta(req) {
+  const body = req.body || {};
+  return {
+    deviceId: String(body.device_id || req.headers['x-device-id'] || '').trim(),
+    deviceLabel: String(body.device_label || req.headers['x-device-label'] || 'متصفح الويب').trim(),
+    userAgent: String(req.headers['user-agent'] || ''),
+    ipAddress: getClientIp(req),
+  };
+}
+
+// Public runtime config (exposes whether demo mode is enabled & security policy)
+router.get('/config', (_req, res) => {
+  const settings = getSettingsMap();
+  res.json({
+    demo_mode: config.demoMode,
+    max_student_devices: Math.max(1, Number(settings.max_student_devices) || config.defaultMaxDevices),
+    watermark_enabled: settings.watermark_enabled !== 'false',
+    settings,
+  });
+});
+
 router.post('/register', (req, res) => {
   const { full_name, email, phone, password, academic_year, department } = req.body || {};
 
@@ -47,8 +76,8 @@ router.post('/register', (req, res) => {
   if (!normalizedPhone || normalizedPhone.length < 10) {
     return res.status(400).json({ error: 'يرجى إدخال رقم هاتف مصري صحيح' });
   }
-  if (!password || String(password).length < 6) {
-    return res.status(400).json({ error: 'كلمة المرور يجب أن تكون ٦ أحرف على الأقل' });
+  if (!password || String(password).length < 8) {
+    return res.status(400).json({ error: 'كلمة المرور يجب أن تكون ٨ أحرف على الأقل لحماية حسابك' });
   }
 
   const db = getDb();
@@ -68,10 +97,31 @@ router.post('/register', (req, res) => {
     .run(String(full_name).trim(), normalizedEmail, normalizedPhone, hashPassword(password), safeYear, safeDept);
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(result.lastInsertRowid);
-  const token = signToken({ userId: user.id, role: user.role });
+  const deviceMeta = getDeviceMeta(req);
+
+  // Bind the student's first device on registration
+  if (deviceMeta.deviceId && deviceMeta.deviceId.length >= 8) {
+    verifyAndRegisterDevice({ user, ...deviceMeta });
+  }
+
+  const { token } = createSessionToken({
+    userId: user.id,
+    role: user.role,
+    deviceId: deviceMeta.deviceId,
+    ipAddress: deviceMeta.ipAddress,
+    userAgent: deviceMeta.userAgent,
+  });
+
+  logSecurityEvent({
+    userId: user.id,
+    eventType: 'register_success',
+    ipAddress: deviceMeta.ipAddress,
+    deviceId: deviceMeta.deviceId,
+    details: `تسجيل طالب جديد: ${user.full_name} (${safeYear} — ${safeDept})`,
+  });
 
   res.status(201).json({
-    message: 'تم إنشاء حساب الطالب بنجاح',
+    message: 'تم إنشاء حساب الطالب وربطه بجهازك بنجاح',
     token,
     user: sanitizeUser(user),
   });
@@ -80,6 +130,8 @@ router.post('/register', (req, res) => {
 router.post('/login', (req, res) => {
   const { email, password } = req.body || {};
   const normalizedEmail = String(email || '').trim().toLowerCase();
+  const deviceMeta = getDeviceMeta(req);
+
   if (!normalizedEmail || !password) {
     return res.status(400).json({ error: 'يرجى إدخال البريد الإلكتروني وكلمة المرور' });
   }
@@ -87,25 +139,129 @@ router.post('/login', (req, res) => {
   const db = getDb();
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(normalizedEmail);
   if (!user || !verifyPassword(password, user.password_hash)) {
+    logSecurityEvent({
+      userId: user ? user.id : null,
+      eventType: 'login_failed',
+      ipAddress: deviceMeta.ipAddress,
+      deviceId: deviceMeta.deviceId,
+      details: `محاولة دخول فاشلة للبريد: ${normalizedEmail}`,
+    });
     return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' });
   }
+
   if (!user.is_active) {
+    logSecurityEvent({
+      userId: user.id,
+      eventType: 'login_suspended',
+      ipAddress: deviceMeta.ipAddress,
+      deviceId: deviceMeta.deviceId,
+      details: 'محاولة دخول لحساب موقوف',
+    });
     return res.status(403).json({ error: 'هذا الحساب موقوف حالياً، يرجى التواصل مع إدارة المنصة' });
   }
 
-  const token = signToken({ userId: user.id, role: user.role });
+  // Enforce student device binding policy
+  const deviceCheck = verifyAndRegisterDevice({ user, ...deviceMeta });
+  if (!deviceCheck.allowed) {
+    return res.status(403).json({
+      error: deviceCheck.error,
+      code: deviceCheck.code || 'DEVICE_RESTRICTED',
+    });
+  }
+
+  const { token } = createSessionToken({
+    userId: user.id,
+    role: user.role,
+    deviceId: deviceMeta.deviceId,
+    ipAddress: deviceMeta.ipAddress,
+    userAgent: deviceMeta.userAgent,
+  });
+
+  logSecurityEvent({
+    userId: user.id,
+    eventType: 'login_success',
+    ipAddress: deviceMeta.ipAddress,
+    deviceId: deviceMeta.deviceId,
+    details: `دخول ناجح (${user.role}) من ${deviceMeta.deviceLabel}`,
+  });
+
+  const usingDefaultAdminPass = user.role === 'admin' && verifyPassword('Admin@123', user.password_hash);
+
   res.json({
     message: 'تم تسجيل الدخول بنجاح',
     token,
-    user: sanitizeUser(user),
+    user: {
+      ...sanitizeUser(user),
+      using_default_password: usingDefaultAdminPass,
+    },
   });
 });
 
-router.get('/me', requireAuth, (req, res) => {
-  res.json({
-    user: sanitizeUser(req.user),
-    settings: getSettingsMap(),
+router.post('/logout', requireAuth, (req, res) => {
+  revokeSession(req.sessionTokenId);
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: 'logout',
+    ipAddress: getClientIp(req),
+    deviceId: req.deviceId,
+    details: 'تسجيل خروج المستخدم وإنهاء الجلسة',
   });
+  res.json({ message: 'تم تسجيل الخروج وإنهاء الجلسة بأمان' });
+});
+
+router.get('/me', requireAuth, (req, res) => {
+  const db = getDb();
+  const raw = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  const usingDefaultAdminPass =
+    req.user.role === 'admin' && raw && verifyPassword('Admin@123', raw.password_hash);
+
+  const devices = db
+    .prepare('SELECT id, device_label, ip_address, last_seen_at, created_at FROM user_devices WHERE user_id = ?')
+    .all(req.user.id);
+
+  res.json({
+    user: {
+      ...sanitizeUser(req.user),
+      using_default_password: Boolean(usingDefaultAdminPass),
+    },
+    devices,
+    demo_mode: config.demoMode,
+    settings: getSettingsMap(db),
+  });
+});
+
+router.post('/change-password', requireAuth, (req, res) => {
+  const { current_password, new_password } = req.body || {};
+  if (!current_password || !new_password) {
+    return res.status(400).json({ error: 'يرجى إدخال كلمة المرور الحالية وكلمة المرور الجديدة' });
+  }
+  if (String(new_password).length < 8) {
+    return res.status(400).json({ error: 'كلمة المرور الجديدة يجب أن تكون ٨ أحرف على الأقل' });
+  }
+
+  const db = getDb();
+  const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  if (!row || !verifyPassword(current_password, row.password_hash)) {
+    return res.status(401).json({ error: 'كلمة المرور الحالية غير صحيحة' });
+  }
+
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+    hashPassword(new_password),
+    req.user.id
+  );
+
+  // Revoke all other sessions for security
+  revokeAllUserSessions(req.user.id, req.sessionTokenId);
+
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: 'password_changed',
+    ipAddress: getClientIp(req),
+    deviceId: req.deviceId,
+    details: 'تم تغيير كلمة المرور وإنهاء كافة الجلسات الأخرى',
+  });
+
+  res.json({ message: 'تم تغيير كلمة المرور بنجاح وتأمين حسابك' });
 });
 
 router.patch('/profile', requireAuth, (req, res) => {
