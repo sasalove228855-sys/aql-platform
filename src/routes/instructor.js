@@ -2,7 +2,12 @@ const express = require('express');
 const multer = require('multer');
 const { getDb } = require('../db/database');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const { videoUploadMiddleware, pdfUploadMiddleware } = require('../utils/uploads');
+const {
+  videoUploadMiddleware,
+  pdfUploadMiddleware,
+  lessonFilesUploadMiddleware,
+  deleteUploadedFileByUrl,
+} = require('../utils/uploads');
 
 const router = express.Router();
 
@@ -272,7 +277,148 @@ router.post('/courses/:id/lessons', (req, res) => {
   res.status(201).json({ message: 'تمت إضافة المحاضرة بنجاح', lesson });
 });
 
-// Delete lesson
+function cleanupUnusedUpload(db, oldUrl, column) {
+  if (!oldUrl || (!oldUrl.startsWith('/uploads/videos/') && !oldUrl.startsWith('/uploads/pdfs/'))) {
+    return;
+  }
+  const refCount = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM lessons WHERE ${column} = ?`)
+    .get(oldUrl).cnt;
+  if (refCount === 0) {
+    deleteUploadedFileByUrl(oldUrl);
+  }
+}
+
+function parseOptionalLessonFiles(req, res, next) {
+  const ct = String(req.headers['content-type'] || '').toLowerCase();
+  if (!ct.includes('multipart/form-data')) return next();
+  return lessonFilesUploadMiddleware(req, res, (err) => {
+    if (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ error: 'حجم الملف يتجاوز الحد الأقصى المسموح به (500 ميجابايت)' });
+      }
+      return res.status(400).json({ error: err.message || 'تعذر رفع الملف المرفق' });
+    }
+    return next();
+  });
+}
+
+// Edit lesson (supports JSON or multipart/form-data, preserves old media if omitted, deletes old file on replace/remove)
+router.put('/lessons/:lessonId', parseOptionalLessonFiles, (req, res) => {
+  const lessonId = Number(req.params.lessonId);
+  const db = getDb();
+  const lesson = db.prepare('SELECT * FROM lessons WHERE id = ?').get(lessonId);
+  if (!lesson) return res.status(404).json({ error: 'المحاضرة غير موجودة' });
+
+  const check = assertCourseOwnership(db, lesson.course_id, req.user);
+  if (check.error) {
+    // Remove any newly uploaded multipart files if ownership failed
+    const vFile = req.files?.video?.[0];
+    const pFile = req.files?.pdf?.[0];
+    if (vFile) deleteUploadedFileByUrl(`/uploads/videos/${vFile.filename}`);
+    if (pFile) deleteUploadedFileByUrl(`/uploads/pdfs/${pFile.filename}`);
+    return res.status(check.status).json({ error: check.error });
+  }
+
+  const body = req.body || {};
+  const {
+    title,
+    summary,
+    duration_minutes,
+    order_index,
+    is_free_preview,
+    video_url,
+    attachment_label,
+    attachment_url,
+    remove_video,
+    remove_attachment,
+  } = body;
+
+  const nextTitle = title !== undefined ? String(title).trim() : lesson.title;
+  if (!nextTitle || nextTitle.length < 3) {
+    return res.status(400).json({ error: 'يرجى إدخال عنوان المحاضرة (٣ أحرف على الأقل)' });
+  }
+
+  const nextSummary = summary !== undefined ? String(summary).trim() : lesson.summary;
+  const nextDuration =
+    duration_minutes !== undefined
+      ? Math.max(1, Number(duration_minutes) || lesson.duration_minutes)
+      : lesson.duration_minutes;
+  const nextOrder =
+    order_index !== undefined
+      ? Math.max(1, Number(order_index) || lesson.order_index)
+      : lesson.order_index;
+  const nextPreview =
+    is_free_preview !== undefined
+      ? is_free_preview === true ||
+        is_free_preview === 'true' ||
+        is_free_preview === 1 ||
+        is_free_preview === '1'
+        ? 1
+        : 0
+      : lesson.is_free_preview;
+
+  const isTruthyFlag = (v) => v === true || v === 'true' || v === 1 || v === '1';
+
+  // Video URL resolution: new multipart upload > explicit remove > provided video_url > preserve existing
+  const uploadedVideo = req.files?.video?.[0];
+  let nextVideoUrl = lesson.video_url;
+  if (uploadedVideo) {
+    nextVideoUrl = `/uploads/videos/${uploadedVideo.filename}`;
+  } else if (isTruthyFlag(remove_video)) {
+    nextVideoUrl = '';
+  } else if (video_url !== undefined) {
+    nextVideoUrl = String(video_url).trim();
+  }
+
+  // PDF attachment resolution: new multipart upload > explicit remove > provided attachment_url > preserve existing
+  const uploadedPdf = req.files?.pdf?.[0];
+  let nextAttachUrl = lesson.attachment_url;
+  let nextAttachLabel =
+    attachment_label !== undefined ? String(attachment_label).trim() : lesson.attachment_label;
+
+  if (uploadedPdf) {
+    nextAttachUrl = `/uploads/pdfs/${uploadedPdf.filename}`;
+    if (!nextAttachLabel) {
+      nextAttachLabel = decodeOriginalFilename(uploadedPdf.originalname);
+    }
+  } else if (isTruthyFlag(remove_attachment)) {
+    nextAttachUrl = '';
+    nextAttachLabel = '';
+  } else if (attachment_url !== undefined) {
+    nextAttachUrl = String(attachment_url).trim();
+  }
+
+  db.prepare(`
+    UPDATE lessons
+    SET title = ?, summary = ?, video_url = ?, attachment_label = ?, attachment_url = ?,
+        duration_minutes = ?, order_index = ?, is_free_preview = ?
+    WHERE id = ?
+  `).run(
+    nextTitle,
+    nextSummary,
+    nextVideoUrl,
+    nextAttachLabel,
+    nextAttachUrl,
+    nextDuration,
+    nextOrder,
+    nextPreview,
+    lessonId
+  );
+
+  // Clean up replaced or removed uploaded files from disk
+  if (lesson.video_url && lesson.video_url !== nextVideoUrl) {
+    cleanupUnusedUpload(db, lesson.video_url, 'video_url');
+  }
+  if (lesson.attachment_url && lesson.attachment_url !== nextAttachUrl) {
+    cleanupUnusedUpload(db, lesson.attachment_url, 'attachment_url');
+  }
+
+  const updated = db.prepare('SELECT * FROM lessons WHERE id = ?').get(lessonId);
+  res.json({ message: 'تم تحديث بيانات المحاضرة بنجاح', lesson: updated });
+});
+
+// Delete lesson (also removes orphaned uploaded video/PDF files)
 router.delete('/lessons/:lessonId', (req, res) => {
   const lessonId = Number(req.params.lessonId);
   const db = getDb();
@@ -283,6 +429,9 @@ router.delete('/lessons/:lessonId', (req, res) => {
   if (check.error) return res.status(check.status).json({ error: check.error });
 
   db.prepare('DELETE FROM lessons WHERE id = ?').run(lessonId);
+  cleanupUnusedUpload(db, lesson.video_url, 'video_url');
+  cleanupUnusedUpload(db, lesson.attachment_url, 'attachment_url');
+
   res.json({ message: 'تم حذف المحاضرة' });
 });
 

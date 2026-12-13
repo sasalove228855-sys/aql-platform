@@ -98,6 +98,83 @@ const pdfUploadMiddleware = multer({
 }).single('pdf');
 
 /**
+ * Combined multer middleware supporting optional video + pdf fields on multipart lesson update requests.
+ */
+const lessonFilesStorage = multer.diskStorage({
+  destination: (_req, file, cb) => {
+    ensureUploadsDir();
+    if (file.fieldname === 'pdf') return cb(null, PDFS_DIR);
+    return cb(null, VIDEOS_DIR);
+  },
+  filename: (_req, file, cb) => {
+    if (file.fieldname === 'pdf') {
+      return cb(null, `pdf_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.pdf`);
+    }
+    const extFromMime = ALLOWED_VIDEO_MIME[String(file.mimetype || '').toLowerCase()];
+    const extFromName = path.extname(file.originalname || '').toLowerCase();
+    const safeExt = extFromMime || (VIDEO_EXT_MIME[extFromName] ? extFromName : '.mp4');
+    return cb(null, `vid_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${safeExt}`);
+  },
+});
+
+const lessonFilesUploadMiddleware = multer({
+  storage: lessonFilesStorage,
+  limits: { fileSize: MAX_VIDEO_BYTES },
+  fileFilter: (_req, file, cb) => {
+    const mime = String(file.mimetype || '').toLowerCase();
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (file.fieldname === 'pdf') {
+      if (mime === 'application/pdf' || ext === '.pdf') return cb(null, true);
+      return cb(new Error('يرجى اختيار ملف بصيغة PDF فقط'));
+    }
+    if (file.fieldname === 'video') {
+      if (ALLOWED_VIDEO_MIME[mime] || VIDEO_EXT_MIME[ext]) return cb(null, true);
+      return cb(new Error('صيغة الفيديو غير مدعومة. الصيغ المسموحة: MP4 أو WebM أو Ogg'));
+    }
+    return cb(null, false);
+  },
+}).fields([
+  { name: 'video', maxCount: 1 },
+  { name: 'pdf', maxCount: 1 },
+]);
+
+/**
+ * Safely deletes a previously uploaded video or PDF file on disk given its public /uploads/... URL.
+ */
+function deleteUploadedFileByUrl(publicUrl) {
+  const url = String(publicUrl || '').trim();
+  if (!url) return false;
+
+  let baseDir = null;
+  let relPart = '';
+  if (url.startsWith('/uploads/videos/')) {
+    baseDir = VIDEOS_DIR;
+    relPart = url.slice('/uploads/videos/'.length);
+  } else if (url.startsWith('/uploads/pdfs/')) {
+    baseDir = PDFS_DIR;
+    relPart = url.slice('/uploads/pdfs/'.length);
+  } else {
+    return false;
+  }
+
+  const safeName = path.basename(relPart);
+  if (!safeName || safeName !== relPart) return false;
+
+  const fullPath = path.join(baseDir, safeName);
+  if (!fullPath.startsWith(baseDir)) return false;
+
+  try {
+    if (fs.existsSync(fullPath)) {
+      fs.unlinkSync(fullPath);
+      return true;
+    }
+  } catch (err) {
+    console.error('[DeleteUpload Error]', err.message);
+  }
+  return false;
+}
+
+/**
  * HTTP Range Streaming handler for smooth video seeking (206 Partial Content).
  */
 function streamVideoWithRange(req, res) {
@@ -236,6 +313,8 @@ module.exports = {
   PDFS_DIR,
   videoUploadMiddleware,
   pdfUploadMiddleware,
+  lessonFilesUploadMiddleware,
+  deleteUploadedFileByUrl,
   streamVideoWithRange,
   saveBase64Receipt,
   ensureDemoReceipt,

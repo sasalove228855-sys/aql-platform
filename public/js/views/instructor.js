@@ -341,7 +341,10 @@ export async function renderInstructorView(container) {
                                   ${l.attachment_url && (l.attachment_url.startsWith('/uploads/pdfs/') || /\.pdf$/i.test(l.attachment_url)) ? '• PDF' : ''}
                                 </small>
                               </div>
-                              <button type="button" class="btn btn--danger btn--sm" data-del-lesson="${l.id}">حذف</button>
+                              <div class="actions-row">
+                                <button type="button" class="btn btn--secondary btn--sm" data-edit-lesson="${l.id}">تعديل</button>
+                                <button type="button" class="btn btn--danger btn--sm" data-del-lesson="${l.id}">حذف</button>
+                              </div>
                             </div>
                           `
                           )
@@ -664,6 +667,313 @@ export async function renderInstructorView(container) {
       } catch (err) {
         showToast(err.message, 'error');
       }
+    });
+
+    const openEditLessonModal = (lesson) => {
+      const hasUploadedVideo = String(lesson.video_url || '').startsWith('/uploads/videos/');
+      const hasAnyVideo = Boolean(String(lesson.video_url || '').trim());
+      const hasRealPdf =
+        String(lesson.attachment_url || '').startsWith('/uploads/pdfs/') ||
+        /\.pdf(\?.*)?$/i.test(String(lesson.attachment_url || ''));
+
+      openModal({
+        title: `تعديل المحاضرة — ${lesson.title}`,
+        large: true,
+        contentHtml: `
+          <form id="edit-lesson-form" class="form-grid">
+            <div class="field">
+              <label for="el-title">عنوان المحاضرة</label>
+              <input class="input" id="el-title" name="title" required value="${esc(lesson.title)}" />
+            </div>
+
+            <div class="form-grid form-grid--2">
+              <div class="field">
+                <label for="el-dur">المدة (دقيقة)</label>
+                <input class="input num" id="el-dur" name="duration_minutes" type="number" min="1" required value="${esc(lesson.duration_minutes)}" />
+              </div>
+              <div class="field">
+                <label for="el-order">ترتيب المحاضرة في المنهج</label>
+                <input class="input num" id="el-order" name="order_index" type="number" min="1" required value="${esc(lesson.order_index)}" />
+              </div>
+            </div>
+
+            <!-- Video replace / keep / remove -->
+            <div class="field">
+              <label>فيديو المحاضرة (الاحتفاظ بالحالي أو الاستبدال بملف MP4/WebM أو رابط جديد)</label>
+              <div class="upload-box">
+                <div class="upload-box-row">
+                  <div>
+                    <strong style="display:block;font-size:0.86rem;">استبدال الفيديو بملف MP4 / WebM مباشر (حتى 500MB)</strong>
+                    <span class="field-hint" id="edit-vid-status">
+                      ${
+                        hasUploadedVideo
+                          ? '<span class="badge badge--emerald">فيديو MP4 مرفوع حالياً على السيرفر</span> سيتم الاحتفاظ به تلقائياً إذا لم ترفع ملفاً جديداً'
+                          : hasAnyVideo
+                          ? '<span class="badge badge--neutral">رابط فيديو خارجي حالي</span>'
+                          : 'لا يوجد فيديو مرفق حالياً لهذه المحاضرة'
+                      }
+                    </span>
+                  </div>
+                  <div class="actions-row">
+                    <label class="btn btn--secondary btn--sm" style="cursor:pointer;">
+                      رفع فيديو جديد
+                      <input type="file" id="el-video-file" accept="video/mp4,video/webm,video/ogg,.mp4,.webm,.ogg" hidden />
+                    </label>
+                    ${
+                      hasAnyVideo
+                        ? '<button type="button" class="btn btn--danger btn--sm" id="el-remove-video-btn">إزالة الفيديو</button>'
+                        : ''
+                    }
+                  </div>
+                </div>
+                <div class="upload-progress-wrap" id="edit-vid-progress-wrap" hidden>
+                  <div class="upload-progress-meta">
+                    <span id="edit-vid-label">جاري رفع الفيديو الجديد...</span>
+                    <span class="num" id="edit-vid-pct">0%</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill" id="edit-vid-bar" style="width:0%;"></div>
+                  </div>
+                </div>
+              </div>
+              <input class="input mono" id="el-video" name="video_url" style="margin-top:6px;" value="${esc(lesson.video_url || '')}" placeholder="رابط الفيديو: Bunny Stream / Vimeo / YouTube / أو اتركه كما هو" />
+              <input type="hidden" id="el-remove-video" name="remove_video" value="false" />
+            </div>
+
+            <!-- PDF replace / keep / remove -->
+            <div class="field">
+              <label>ملزمة المحاضرة (PDF)</label>
+              <div class="upload-box">
+                <div class="upload-box-row">
+                  <div>
+                    <strong style="display:block;font-size:0.86rem;">استبدال أو إضافة ملف PDF (حتى 50MB)</strong>
+                    <span class="field-hint" id="edit-pdf-status">
+                      ${
+                        hasRealPdf
+                          ? `<span class="badge badge--success">ملزمة PDF مرفقة حالياً</span> <a href="${esc(lesson.attachment_url)}" target="_blank" rel="noopener" style="color:var(--brand-emerald);font-weight:700;text-decoration:underline;">معاينة الملف الحالي</a>`
+                          : lesson.attachment_label
+                          ? `ملخص نصي حالي: ${esc(lesson.attachment_label)}`
+                          : 'لا يوجد ملف PDF مرفق حالياً'
+                      }
+                    </span>
+                  </div>
+                  <div class="actions-row">
+                    <label class="btn btn--secondary btn--sm" style="cursor:pointer;">
+                      رفع PDF جديد
+                      <input type="file" id="el-pdf-file" accept="application/pdf,.pdf" hidden />
+                    </label>
+                    ${
+                      hasRealPdf || lesson.attachment_url || lesson.attachment_label
+                        ? '<button type="button" class="btn btn--danger btn--sm" id="el-remove-pdf-btn">إزالة PDF</button>'
+                        : ''
+                    }
+                  </div>
+                </div>
+                <div class="upload-progress-wrap" id="edit-pdf-progress-wrap" hidden>
+                  <div class="upload-progress-meta">
+                    <span id="edit-pdf-label">جاري رفع ملف PDF الجديد...</span>
+                    <span class="num" id="edit-pdf-pct">0%</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill" id="edit-pdf-bar" style="width:0%;"></div>
+                  </div>
+                </div>
+              </div>
+              <input type="hidden" id="el-attach-url" name="attachment_url" value="${esc(lesson.attachment_url || '')}" />
+              <input type="hidden" id="el-remove-pdf" name="remove_attachment" value="false" />
+              <input class="input" id="el-attach" name="attachment_label" style="margin-top:6px;" value="${esc(lesson.attachment_label || '')}" placeholder="اسم الملزمة الظاهر للطالب" />
+            </div>
+
+            <div class="field">
+              <label for="el-summary">ملخص ونقاط المحاضرة</label>
+              <textarea class="textarea" id="el-summary" name="summary" required>${esc(lesson.summary || '')}</textarea>
+            </div>
+
+            <label style="display:flex;align-items:center;gap:8px;font-size:0.88rem;cursor:pointer;">
+              <input type="checkbox" name="is_free_preview" ${lesson.is_free_preview ? 'checked' : ''} />
+              إتاحة هذه المحاضرة كمعاينة مجانية للزوار
+            </label>
+
+            <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px;">
+              <button type="button" class="btn btn--secondary" id="el-cancel-btn">إلغاء</button>
+              <button type="submit" class="btn btn--primary" id="el-save-btn">حفظ تعديلات المحاضرة</button>
+            </div>
+          </form>
+        `,
+        onMount(body, close) {
+          let modalUploads = 0;
+          const saveBtn = body.querySelector('#el-save-btn');
+          const syncModalSave = () => {
+            if (!saveBtn) return;
+            saveBtn.disabled = modalUploads > 0;
+            saveBtn.textContent = modalUploads > 0 ? 'جاري رفع الملفات...' : 'حفظ تعديلات المحاضرة';
+          };
+
+          body.querySelector('#el-cancel-btn')?.addEventListener('click', close);
+
+          const videoInput = body.querySelector('#el-video');
+          const removeVideoInput = body.querySelector('#el-remove-video');
+          const videoStatus = body.querySelector('#edit-vid-status');
+
+          videoInput?.addEventListener('input', () => {
+            if (videoInput.value.trim()) removeVideoInput.value = 'false';
+          });
+
+          body.querySelector('#el-remove-video-btn')?.addEventListener('click', () => {
+            videoInput.value = '';
+            removeVideoInput.value = 'true';
+            videoStatus.innerHTML =
+              '<span class="badge badge--warn">سيتم إزالة الفيديو وحذفه من السيرفر عند الحفظ</span>';
+          });
+
+          body.querySelector('#el-video-file')?.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            if (file.size > 500 * 1024 * 1024) {
+              showToast('حجم الفيديو يجب ألا يتجاوز 500 ميجابايت', 'error');
+              return;
+            }
+            const wrap = body.querySelector('#edit-vid-progress-wrap');
+            const bar = body.querySelector('#edit-vid-bar');
+            const pctEl = body.querySelector('#edit-vid-pct');
+            const lblEl = body.querySelector('#edit-vid-label');
+
+            wrap.hidden = false;
+            bar.style.width = '0%';
+            pctEl.textContent = '0%';
+            lblEl.textContent = `جاري رفع: ${file.name}`;
+            modalUploads += 1;
+            syncModalSave();
+
+            try {
+              const res = await uploadFileWithProgress(
+                '/api/instructor/upload/video',
+                file,
+                'video',
+                (pct) => {
+                  bar.style.width = `${pct}%`;
+                  pctEl.textContent = `${pct}%`;
+                }
+              );
+              videoInput.value = res.url;
+              removeVideoInput.value = 'false';
+              lblEl.textContent = `✓ تم رفع الفيديو الجديد (${(file.size / (1024 * 1024)).toFixed(1)} MB)`;
+              videoStatus.innerHTML = `<span class="badge badge--success">فيديو جديد جاهز للاستبدال: ${esc(res.original_name || file.name)}</span>`;
+              showToast('تم رفع الفيديو الجديد — اضغط «حفظ تعديلات المحاضرة» للاعتماد', 'success');
+            } catch (err) {
+              lblEl.textContent = 'فشل رفع الفيديو';
+              showToast(err.message, 'error');
+            } finally {
+              modalUploads = Math.max(0, modalUploads - 1);
+              syncModalSave();
+            }
+          });
+
+          const attachUrlInput = body.querySelector('#el-attach-url');
+          const attachLabelInput = body.querySelector('#el-attach');
+          const removePdfInput = body.querySelector('#el-remove-pdf');
+          const pdfStatus = body.querySelector('#edit-pdf-status');
+
+          body.querySelector('#el-remove-pdf-btn')?.addEventListener('click', () => {
+            attachUrlInput.value = '';
+            attachLabelInput.value = '';
+            removePdfInput.value = 'true';
+            pdfStatus.innerHTML =
+              '<span class="badge badge--warn">سيتم إزالة ملف الـ PDF وحذفه من السيرفر عند الحفظ</span>';
+          });
+
+          body.querySelector('#el-pdf-file')?.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            if (file.size > 50 * 1024 * 1024) {
+              showToast('حجم ملف الـ PDF يجب ألا يتجاوز 50 ميجابايت', 'error');
+              return;
+            }
+            const wrap = body.querySelector('#edit-pdf-progress-wrap');
+            const bar = body.querySelector('#edit-pdf-bar');
+            const pctEl = body.querySelector('#edit-pdf-pct');
+            const lblEl = body.querySelector('#edit-pdf-label');
+
+            wrap.hidden = false;
+            bar.style.width = '0%';
+            pctEl.textContent = '0%';
+            lblEl.textContent = `جاري رفع: ${file.name}`;
+            modalUploads += 1;
+            syncModalSave();
+
+            try {
+              const res = await uploadFileWithProgress(
+                '/api/instructor/upload/pdf',
+                file,
+                'pdf',
+                (pct) => {
+                  bar.style.width = `${pct}%`;
+                  pctEl.textContent = `${pct}%`;
+                }
+              );
+              attachUrlInput.value = res.url;
+              attachLabelInput.value = res.original_name || file.name;
+              removePdfInput.value = 'false';
+              lblEl.textContent = `✓ تم رفع ملف PDF الجديد (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+              pdfStatus.innerHTML = `<span class="badge badge--success">ملف PDF جديد جاهز للاستبدال: ${esc(res.original_name || file.name)}</span>`;
+              showToast('تم رفع ملف PDF الجديد — اضغط «حفظ تعديلات المحاضرة» للاعتماد', 'success');
+            } catch (err) {
+              lblEl.textContent = 'فشل رفع ملف PDF';
+              showToast(err.message, 'error');
+            } finally {
+              modalUploads = Math.max(0, modalUploads - 1);
+              syncModalSave();
+            }
+          });
+
+          body.querySelector('#edit-lesson-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (modalUploads > 0) {
+              showToast('يرجى الانتظار حتى اكتمال رفع الملفات', 'error');
+              return;
+            }
+            const form = e.currentTarget;
+            const fd = new FormData(form);
+            const payload = {
+              title: fd.get('title'),
+              summary: fd.get('summary'),
+              duration_minutes: Number(fd.get('duration_minutes')) || lesson.duration_minutes,
+              order_index: Number(fd.get('order_index')) || lesson.order_index,
+              is_free_preview: form.querySelector('[name="is_free_preview"]').checked,
+              video_url: fd.get('video_url'),
+              attachment_url: fd.get('attachment_url'),
+              attachment_label: fd.get('attachment_label'),
+              remove_video: fd.get('remove_video') === 'true',
+              remove_attachment: fd.get('remove_attachment') === 'true',
+            };
+
+            saveBtn.disabled = true;
+            try {
+              const res = await apiRequest(`/api/instructor/lessons/${lesson.id}`, {
+                method: 'PUT',
+                body: payload,
+              });
+              showToast(res.message || 'تم تحديث المحاضرة بنجاح', 'success');
+              close();
+              await loadManagedCourse(managingCourseId);
+              await loadDashboard();
+              draw();
+            } catch (err) {
+              showToast(err.message, 'error');
+              saveBtn.disabled = false;
+            }
+          });
+        },
+      });
+    };
+
+    container.querySelectorAll('[data-edit-lesson]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = (managedData?.lessons || []).find(
+          (l) => l.id === Number(btn.dataset.editLesson)
+        );
+        if (target) openEditLessonModal(target);
+      });
     });
 
     container.querySelectorAll('[data-del-lesson]').forEach((btn) => {
