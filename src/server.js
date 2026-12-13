@@ -1,7 +1,7 @@
 const path = require('node:path');
 const express = require('express');
 const config = require('./config');
-const { seedIfEmpty, ensureEquivalenceCourses } = require('./db/seed');
+const { seedIfEmpty, ensureEquivalenceCourses, ensureProfessionalCourses } = require('./db/seed');
 const { UPLOADS_DIR, streamVideoWithRange } = require('./utils/uploads');
 const { createRateLimiter } = require('./middleware/rateLimit');
 
@@ -18,13 +18,14 @@ if (config.trustProxy) {
   app.set('trust proxy', 1);
 }
 
-// Initialize database, optionally seed starter data, and always ensure Equivalence courses exist
+// Initialize database, optionally seed starter data, and always ensure Equivalence & Professional courses exist
 if (config.seedDemoData) {
   seedIfEmpty(false);
 } else {
   const { getDb } = require('./db/database');
   const db = getDb();
   ensureEquivalenceCourses(db);
+  ensureProfessionalCourses(db);
 }
 
 app.use(express.json({ limit: '8mb' }));
@@ -78,8 +79,19 @@ app.use(
   })
 );
 app.use(
+  '/assets',
+  express.static(path.join(__dirname, '..', 'public', 'assets'), {
+    maxAge: '7d',
+  })
+);
+app.use(
   express.static(path.join(__dirname, '..', 'public'), {
-    maxAge: config.isProduction ? '1h' : 0,
+    etag: true,
+    setHeaders: (res, filePath) => {
+      if (/\.(html|js|css)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+    },
   })
 );
 

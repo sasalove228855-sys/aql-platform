@@ -1,12 +1,12 @@
-import { apiRequest } from './api.js';
-import { state, hydrateSession, clearSession } from './state.js';
-import { esc, roleLabel, showToast } from './ui.js';
-import { renderLandingView, renderCourseDetailView } from './views/landing.js';
-import { renderAuthView } from './views/auth.js';
-import { renderStudentView } from './views/student.js';
-import { renderInstructorView } from './views/instructor.js';
-import { renderAdminView } from './views/admin.js';
-import { renderAccountView } from './views/account.js';
+import { apiRequest } from './api.js?v=2';
+import { state, hydrateSession, clearSession } from './state.js?v=2';
+import { esc, roleLabel, showToast } from './ui.js?v=2';
+import { renderLandingView, renderCourseDetailView } from './views/landing.js?v=2';
+import { renderAuthView } from './views/auth.js?v=2';
+import { renderStudentView } from './views/student.js?v=2';
+import { renderInstructorView } from './views/instructor.js?v=2';
+import { renderAdminView } from './views/admin.js?v=2';
+import { renderAccountView } from './views/account.js?v=2';
 
 const appRoot = document.getElementById('app-root');
 const mainNav = document.getElementById('main-nav');

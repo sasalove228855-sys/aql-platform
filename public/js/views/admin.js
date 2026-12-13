@@ -1,5 +1,5 @@
-import { apiRequest } from '../api.js';
-import { ACADEMIC_YEARS, DEPARTMENTS, state } from '../state.js';
+import { apiRequest } from '../api.js?v=2';
+import { ACADEMIC_YEARS, DEPARTMENTS, state } from '../state.js?v=2';
 import {
   esc,
   formatEGP,
@@ -11,7 +11,7 @@ import {
   openReceiptLightbox,
   renderLoading,
   showToast,
-} from '../ui.js';
+} from '../ui.js?v=2';
 
 const SECURITY_EVENT_LABELS = {
   login_success: ['دخول ناجح', 'badge--success'],

@@ -1,6 +1,6 @@
-import { apiRequest } from '../api.js';
-import { state, hydrateSession } from '../state.js';
-import { esc, roleLabel, roleBadgeHtml, formatDate, renderLoading, showToast } from '../ui.js';
+import { apiRequest } from '../api.js?v=2';
+import { state, hydrateSession } from '../state.js?v=2';
+import { esc, roleLabel, roleBadgeHtml, formatDate, renderLoading, showToast } from '../ui.js?v=2';
 
 export async function renderAccountView(container, onUpdated) {
   if (!state.user) {

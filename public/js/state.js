@@ -1,11 +1,16 @@
-import { apiRequest, getToken, setToken } from './api.js';
+import { apiRequest, getToken, setToken } from './api.js?v=2';
 
-export const ACADEMIC_YEARS = [
-  'معادلة كلية الأعمال',
+export const COLLEGE_YEARS = [
   'الفرقة الأولى',
   'الفرقة الثانية',
   'الفرقة الثالثة',
   'الفرقة الرابعة',
+];
+
+export const ACADEMIC_YEARS = [
+  'معادلة كلية الأعمال',
+  ...COLLEGE_YEARS,
+  'الشهادات المهنية',
 ];
 
 export const DEPARTMENTS = [
@@ -18,6 +23,7 @@ export const DEPARTMENTS = [
   'التسويق',
   'نظم المعلومات الإدارية',
   'شعبة اللغة الإنجليزية',
+  'الشهادات المهنية وسوق العمل',
 ];
 
 export const SEMESTERS = ['الفصل الدراسي الأول', 'الفصل الدراسي الثاني'];

@@ -1,6 +1,6 @@
-import { apiRequest, fileToDataUrl } from '../api.js';
-import { state } from '../state.js';
-import { esc, formatEGP, openModal, showToast, copyToClipboard } from '../ui.js';
+import { apiRequest, fileToDataUrl } from '../api.js?v=2';
+import { state } from '../state.js?v=2';
+import { esc, formatEGP, openModal, showToast, copyToClipboard } from '../ui.js?v=2';
 
 export function openPaymentCheckoutModal(course, onSubmitted) {
   if (!state.user) {

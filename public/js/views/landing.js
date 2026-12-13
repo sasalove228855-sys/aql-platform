@@ -1,5 +1,5 @@
-import { apiRequest } from '../api.js';
-import { ACADEMIC_YEARS, DEPARTMENTS, state } from '../state.js';
+import { apiRequest } from '../api.js?v=2';
+import { COLLEGE_YEARS, DEPARTMENTS, state } from '../state.js?v=2';
 import {
   esc,
   formatEGP,
@@ -7,102 +7,456 @@ import {
   showToast,
   paymentMethodBadge,
   paymentStatusBadge,
-} from '../ui.js';
-import { openPaymentCheckoutModal } from './paymentModal.js';
+} from '../ui.js?v=2';
+import { openPaymentCheckoutModal } from './paymentModal.js?v=2';
+
+const COLLEGE_DEPARTMENTS = DEPARTMENTS.filter(
+  (d) => d !== 'معادلة كلية الأعمال' && d !== 'الشهادات المهنية وسوق العمل'
+);
+
+const YEAR_META = {
+  'الفرقة الأولى': {
+    num: '١',
+    desc: 'مواد التأسيس: مبادئ المحاسبة المالية، الاقتصاد الجزئي، الإدارة، والرياضة المالية.',
+  },
+  'الفرقة الثانية': {
+    num: '٢',
+    desc: 'محاسبة الشركات، التكاليف، الاقتصاد الكلي، والسلوك التنظيمي والإحصاء التطبيقي.',
+  },
+  'الفرقة الثالثة': {
+    num: '٣',
+    desc: 'الإدارة المالية، التسويق الاستراتيجي، المحاسبة الإدارية، ونظم المعلومات الإدارية.',
+  },
+  'الفرقة الرابعة': {
+    num: '٤',
+    desc: 'المراجعة وتدقيق الحسابات، الضرائب، دراسات الجدوى، ومواد التخصص النهائية.',
+  },
+};
 
 export async function renderLandingView(container) {
-  let selectedYear = 'الكل';
+  let activePortal = null; // null (home 3 portals) | 'equivalence' | 'college' | 'certificates'
+  let selectedYear = null; // null | 'الفرقة الأولى' .. 'الفرقة الرابعة'
   let selectedDept = 'الكل';
   let searchQuery = '';
-  let cachedStats = { coursesCount: 6, studentsCount: 3, instructorsCount: 2, lessonsCount: 16 };
-  let courses = [];
 
-  container.innerHTML = renderLoading('جاري تجهيز مقررات كلية الأعمال...');
+  let cachedStats = { coursesCount: 0, studentsCount: 0, instructorsCount: 0, lessonsCount: 0 };
+  let allCourses = [];
 
-  const fetchCatalog = async () => {
-    const params = new URLSearchParams();
-    if (selectedYear !== 'الكل') params.set('year', selectedYear);
-    if (selectedDept !== 'الكل') params.set('department', selectedDept);
-    if (searchQuery.trim()) params.set('q', searchQuery.trim());
-    const data = await apiRequest(`/api/courses?${params.toString()}`);
-    courses = data.courses || [];
-    if (data.stats) cachedStats = data.stats;
-    if (data.settings) state.settings = data.settings;
-  };
-
-  const renderCards = () => {
-    const grid = container.querySelector('#catalog-grid');
-    if (!grid) return;
-
-    if (!courses.length) {
-      grid.innerHTML = `
-        <div class="empty-state" style="grid-column:1 / -1;">
-          <h3>لا توجد مقررات مطابقة لخيارات البحث</h3>
-          <p>جرّب اختيار فرقة دراسية أخرى أو مسح نص البحث لعرض جميع مقررات كلية الأعمال.</p>
-        </div>
-      `;
-      return;
-    }
-
-    grid.innerHTML = courses
-      .map((c) => {
-        let ctaHtml = `<a href="#/course/${c.id}" class="btn btn--primary btn--sm">استعراض والاشتراك</a>`;
-        if (c.is_enrolled) {
-          ctaHtml = `<a href="#/course/${c.id}" class="btn btn--success btn--sm">ادخل للمذاكرة</a>`;
-        } else if (c.latest_payment?.status === 'pending') {
-          ctaHtml = `<a href="#/course/${c.id}" class="btn btn--secondary btn--sm">الإيصال قيد المراجعة</a>`;
-        }
-
-        return `
-          <article class="course-card">
-            <a href="#/course/${c.id}" class="course-thumb">
-              <img src="${esc(c.cover_image)}" alt="${esc(c.title)}" loading="lazy" />
-              <div class="course-thumb-badges">
-                <span class="course-year-pill">${esc(c.academic_year)}</span>
-                <span class="course-code-pill">${esc(c.code)}</span>
-              </div>
-            </a>
-            <div class="course-body">
-              <span class="course-dept">${esc(c.department)} • ${esc(c.semester)}</span>
-              <h3 class="course-title"><a href="#/course/${c.id}">${esc(c.title)}</a></h3>
-              <p class="course-desc">${esc(c.description)}</p>
-              <div class="course-instructor">المحاضر: ${esc(c.instructor_name)}</div>
-              <div class="course-meta-row num">
-                <span>${c.lessons_count} محاضرات</span>
-                <span>•</span>
-                <span>${c.quizzes_count} أسئلة تدريبية</span>
-                <span>•</span>
-                <span>${c.students_count} طالب</span>
-              </div>
-              <div class="course-footer">
-                <div class="course-price num">${formatEGP(c.price_egp)}</div>
-                ${ctaHtml}
-              </div>
-            </div>
-          </article>
-        `;
-      })
-      .join('');
-  };
+  container.innerHTML = renderLoading('جاري تجهيز أقسام منصة عقل...');
 
   try {
-    await fetchCatalog();
+    const data = await apiRequest('/api/courses');
+    allCourses = data.courses || [];
+    if (data.stats) cachedStats = data.stats;
+    if (data.settings) state.settings = data.settings;
   } catch (err) {
     container.innerHTML = `<div class="container section"><div class="empty-state"><h3>تعذر تحميل المقررات</h3><p>${esc(err.message)}</p></div></div>`;
     return;
   }
+
+  const eqCourses = allCourses.filter((c) => c.academic_year === 'معادلة كلية الأعمال');
+  const collegeCourses = allCourses.filter((c) => COLLEGE_YEARS.includes(c.academic_year));
+  const proCourses = allCourses.filter((c) => c.academic_year === 'الشهادات المهنية');
+
+  const renderCourseCard = (c) => {
+    let ctaHtml = `<a href="#/course/${c.id}" class="btn btn--primary btn--sm">استعراض والاشتراك</a>`;
+    if (c.is_enrolled) {
+      ctaHtml = `<a href="#/course/${c.id}" class="btn btn--success btn--sm">ادخل للمذاكرة</a>`;
+    } else if (c.latest_payment?.status === 'pending') {
+      ctaHtml = `<a href="#/course/${c.id}" class="btn btn--secondary btn--sm">الإيصال قيد المراجعة</a>`;
+    }
+
+    return `
+      <article class="course-card">
+        <a href="#/course/${c.id}" class="course-thumb">
+          <img src="${esc(c.cover_image)}" alt="${esc(c.title)}" loading="lazy" />
+          <div class="course-thumb-badges">
+            <span class="course-year-pill">${esc(c.academic_year)}</span>
+            <span class="course-code-pill">${esc(c.code)}</span>
+          </div>
+        </a>
+        <div class="course-body">
+          <span class="course-dept">${esc(c.department)} • ${esc(c.semester)}</span>
+          <h3 class="course-title"><a href="#/course/${c.id}">${esc(c.title)}</a></h3>
+          <p class="course-desc">${esc(c.description)}</p>
+          <div class="course-instructor">المحاضر: ${esc(c.instructor_name)}</div>
+          <div class="course-meta-row num">
+            <span>${c.lessons_count} محاضرات</span>
+            <span>•</span>
+            <span>${c.quizzes_count} أسئلة تدريبية</span>
+            <span>•</span>
+            <span>${c.students_count} طالب</span>
+          </div>
+          <div class="course-footer">
+            <div class="course-price num">${formatEGP(c.price_egp)}</div>
+            ${ctaHtml}
+          </div>
+        </div>
+      </article>
+    `;
+  };
+
+  const renderBreadcrumb = (items, backLabel, onBackAction) => `
+    <nav class="breadcrumb-bar" aria-label="مسار التنقل">
+      <div class="breadcrumb-trail">
+        ${items
+          .map((item, idx) => {
+            const isLast = idx === items.length - 1;
+            const sep = idx > 0 ? '<span class="breadcrumb-sep">/</span>' : '';
+            if (isLast) {
+              return `${sep}<span class="breadcrumb-current">${esc(item.label)}</span>`;
+            }
+            return `${sep}<button type="button" class="breadcrumb-link" data-crumb="${esc(item.action)}">${esc(item.label)}</button>`;
+          })
+          .join('')}
+      </div>
+      <button type="button" class="btn btn--secondary btn--sm" id="portal-back-btn" data-back="${esc(onBackAction)}">
+        ← ${esc(backLabel)}
+      </button>
+    </nav>
+  `;
+
+  const filterList = (list) => {
+    const q = searchQuery.trim().toLowerCase();
+    return list.filter((c) => {
+      if (selectedDept !== 'الكل' && c.department !== selectedDept) return false;
+      if (q) {
+        const hay = `${c.title} ${c.code} ${c.description} ${c.instructor_name} ${c.department}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  };
+
+  const drawPortalContent = () => {
+    const slot = container.querySelector('#portals-dynamic-slot');
+    if (!slot) return;
+
+    // 1) Home State: 3 Main Distinct Portal Cards
+    if (!activePortal) {
+      slot.innerHTML = `
+        <div class="section-head">
+          <div>
+            <h2>اختر القسم المناسب لمسارك الدراسي</h2>
+            <p>نظّمنا منصة عقل في ٣ بوابات واضحة ومستقلة للوصول السريع إلى موادك دون تشتيت</p>
+          </div>
+        </div>
+
+        <div class="portals-grid">
+          <button type="button" class="portal-card portal-card--gold" id="portal-card-equivalence" data-open-portal="equivalence">
+            <div class="portal-card-top">
+              <span class="badge badge--gold">ما قبل الكلية</span>
+              <span class="badge badge--neutral num">${eqCourses.length} مواد معتمدة</span>
+            </div>
+            <h3>قسم معادلة كلية الأعمال</h3>
+            <p>
+              مسار تأهيل شامل لطلبة الدبلومات الفنية والمعاهد لاجتياز امتحان معادلة كلية الأعمال بنجاح عبر محاضرات مركزة وملزمات PDF وبنوك أسئلة.
+            </p>
+            <div class="portal-tags">
+              <span class="portal-tag">اللغة الإنجليزية</span>
+              <span class="portal-tag">الرياضة البحتة</span>
+              <span class="portal-tag">السلوك التنظيمي</span>
+              <span class="portal-tag">نظم ومعلومات</span>
+            </div>
+            <div class="portal-card-foot">
+              <span class="field-hint">EQ-101 حتى EQ-104</span>
+              <span class="portal-enter-label">دخول قسم المعادلة ←</span>
+            </div>
+          </button>
+
+          <button type="button" class="portal-card" id="portal-card-college" data-open-portal="college">
+            <div class="portal-card-top">
+              <span class="badge badge--emerald">المرحلة الجامعية</span>
+              <span class="badge badge--neutral num">${collegeCourses.length} مقررات جامعية</span>
+            </div>
+            <h3>قسم كلية التجارة والأعمال</h3>
+            <p>
+              جميع مقررات الكلية مقسّمة بوضوح على الفرق الدراسية الأربع مع التصفية حسب التخصص (المحاسبة، الإدارة، الاقتصاد، التمويل، التسويق).
+            </p>
+            <div class="portal-tags">
+              <span class="portal-tag">الفرقة الأولى</span>
+              <span class="portal-tag">الفرقة الثانية</span>
+              <span class="portal-tag">الفرقة الثالثة</span>
+              <span class="portal-tag">الفرقة الرابعة</span>
+            </div>
+            <div class="portal-card-foot">
+              <span class="field-hint">٤ فرق دراسية • جميع الشعب</span>
+              <span class="portal-enter-label">استعراض فرق الكلية ←</span>
+            </div>
+          </button>
+
+          <button type="button" class="portal-card portal-card--navy" id="portal-card-certificates" data-open-portal="certificates">
+            <div class="portal-card-top">
+              <span class="badge badge--neutral">التأهيل لسوق العمل</span>
+              <span class="badge badge--neutral num">${proCourses.length} برامج مهنية</span>
+            </div>
+            <h3>قسم الشهادات المهنية وسوق العمل</h3>
+            <p>
+              برامج تطبيقية تؤهلك لسوق العمل المحاسبي والمالي والشهادات الدولية المعتمدة بخبرة عملية على النماذج المالية وExcel والضرائب.
+            </p>
+            <div class="portal-tags">
+              <span class="portal-tag">المحاسب المحترف PFA</span>
+              <span class="portal-tag">التحليل المالي FMVA</span>
+              <span class="portal-tag">تأسيس CMA</span>
+            </div>
+            <div class="portal-card-foot">
+              <span class="field-hint">تطبيق عملي + اختبارات</span>
+              <span class="portal-enter-label">دخول الشهادات المهنية ←</span>
+            </div>
+          </button>
+        </div>
+      `;
+
+      slot.querySelectorAll('[data-open-portal]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activePortal = btn.dataset.openPortal;
+          selectedYear = null;
+          selectedDept = 'الكل';
+          searchQuery = '';
+          drawPortalContent();
+          container.querySelector('#portals-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      });
+      return;
+    }
+
+    // 2) Portal A: Equivalence Courses Only (EQ-101..EQ-104)
+    if (activePortal === 'equivalence') {
+      const filtered = filterList(eqCourses);
+      slot.innerHTML = `
+        ${renderBreadcrumb(
+          [
+            { label: 'كل الأقسام', action: 'home' },
+            { label: 'قسم معادلة كلية الأعمال (ما قبل الكلية)', action: 'equivalence' },
+          ],
+          'العودة لكل الأقسام',
+          'home'
+        )}
+
+        <div class="section-head">
+          <div>
+            <h2>قسم معادلة كلية الأعمال (ما قبل الكلية)</h2>
+            <p>المواد الأربع المقررة لاجتياز امتحان معادلة كلية الأعمال — شروحات مبسطة، ملزمات PDF، واختبارات تدريبية</p>
+          </div>
+          <div class="search-input-wrap">
+            <input type="search" id="section-search" class="input" placeholder="ابحث داخل مواد المعادلة..." value="${esc(searchQuery)}" />
+          </div>
+        </div>
+
+        <div class="courses-grid" id="catalog-grid">
+          ${
+            filtered.length
+              ? filtered.map(renderCourseCard).join('')
+              : `<div class="empty-state" style="grid-column:1 / -1;"><h3>لا توجد مواد مطابقة للبحث</h3><p>جرّب مسح نص البحث لعرض مواد المعادلة الأربع.</p></div>`
+          }
+        </div>
+      `;
+      bindSectionCommonEvents();
+      return;
+    }
+
+    // 3) Portal B (Level 1): College of Commerce & Business -> 4 Academic Year Cards
+    if (activePortal === 'college' && !selectedYear) {
+      slot.innerHTML = `
+        ${renderBreadcrumb(
+          [
+            { label: 'كل الأقسام', action: 'home' },
+            { label: 'كلية التجارة والأعمال', action: 'college' },
+          ],
+          'العودة لكل الأقسام',
+          'home'
+        )}
+
+        <div class="section-head">
+          <div>
+            <h2>كلية التجارة والأعمال — اختر الفرقة الدراسية</h2>
+            <p>اضغط على فرقتك الدراسية لاستعراض المقررات الخاصة بها مع إمكانية التصفية حسب القسم</p>
+          </div>
+        </div>
+
+        <div class="years-grid">
+          ${COLLEGE_YEARS.map((year) => {
+            const count = collegeCourses.filter((c) => c.academic_year === year).length;
+            const meta = YEAR_META[year] || { num: '•', desc: '' };
+            return `
+              <button type="button" class="year-card" data-select-year="${esc(year)}">
+                <div style="display:flex;align-items:flex-start;gap:16px;">
+                  <span class="year-num-badge">${meta.num}</span>
+                  <div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                      <h3 style="font-size:1.2rem;">${esc(year)}</h3>
+                      <span class="badge badge--emerald num">${count} ${count === 1 ? 'مادة' : 'مواد'}</span>
+                    </div>
+                    <p style="font-size:0.86rem;color:var(--ink-secondary);">${esc(meta.desc)}</p>
+                  </div>
+                </div>
+                <span class="portal-enter-label" style="flex-shrink:0;">دخول ←</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+      bindSectionCommonEvents();
+      slot.querySelectorAll('[data-select-year]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedYear = btn.dataset.selectYear;
+          selectedDept = 'الكل';
+          searchQuery = '';
+          drawPortalContent();
+        });
+      });
+      return;
+    }
+
+    // 4) Portal B (Level 2): Specific College Academic Year Courses + Dept Filter + Search
+    if (activePortal === 'college' && selectedYear) {
+      const yearList = collegeCourses.filter((c) => c.academic_year === selectedYear);
+      const filtered = filterList(yearList);
+      slot.innerHTML = `
+        ${renderBreadcrumb(
+          [
+            { label: 'كل الأقسام', action: 'home' },
+            { label: 'كلية التجارة والأعمال', action: 'college' },
+            { label: selectedYear, action: 'year' },
+          ],
+          'العودة لفرق الكلية',
+          'college'
+        )}
+
+        <div class="section-head">
+          <div>
+            <h2>مقررات ${esc(selectedYear)} — كلية التجارة والأعمال</h2>
+            <p>استعرض جميع مواد ${esc(selectedYear)} أو قم بتصفيتها حسب القسم والشعبة</p>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="filter-row">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <label for="dept-filter" style="font-family:var(--font-display);font-weight:700;font-size:0.86rem;color:var(--ink-secondary);">القسم:</label>
+              <select id="dept-filter" class="select" style="width:auto;min-width:210px;padding:8px 12px;">
+                <option value="الكل" ${selectedDept === 'الكل' ? 'selected' : ''}>جميع الأقسام</option>
+                ${COLLEGE_DEPARTMENTS.map(
+                  (d) => `<option value="${esc(d)}" ${selectedDept === d ? 'selected' : ''}>${esc(d)}</option>`
+                ).join('')}
+              </select>
+            </div>
+
+            <div class="search-input-wrap">
+              <input type="search" id="section-search" class="input" placeholder="ابحث باسم المقرر أو الكود أو المحاضر..." value="${esc(searchQuery)}" />
+            </div>
+
+            <span class="field-hint num">المقررات المعروضة: ${filtered.length}</span>
+          </div>
+        </div>
+
+        <div class="courses-grid" id="catalog-grid">
+          ${
+            filtered.length
+              ? filtered.map(renderCourseCard).join('')
+              : `<div class="empty-state" style="grid-column:1 / -1;"><h3>لا توجد مقررات مطابقة في ${esc(selectedYear)}</h3><p>جرّب اختيار «جميع الأقسام» أو مسح نص البحث.</p></div>`
+          }
+        </div>
+      `;
+
+      bindSectionCommonEvents();
+      slot.querySelector('#dept-filter')?.addEventListener('change', (e) => {
+        selectedDept = e.target.value;
+        drawPortalContent();
+      });
+      return;
+    }
+
+    // 5) Portal C: Professional Certificates & Career Prep Only
+    if (activePortal === 'certificates') {
+      const filtered = filterList(proCourses);
+      slot.innerHTML = `
+        ${renderBreadcrumb(
+          [
+            { label: 'كل الأقسام', action: 'home' },
+            { label: 'الشهادات المهنية وسوق العمل', action: 'certificates' },
+          ],
+          'العودة لكل الأقسام',
+          'home'
+        )}
+
+        <div class="section-head">
+          <div>
+            <h2>قسم الشهادات المهنية وسوق العمل</h2>
+            <p>برامج عملية متخصصة لتأهيل طلبة وخريجي كلية التجارة والأعمال لسوق العمل والشهادات الدولية</p>
+          </div>
+          <div class="search-input-wrap">
+            <input type="search" id="section-search" class="input" placeholder="ابحث في برامج الشهادات المهنية..." value="${esc(searchQuery)}" />
+          </div>
+        </div>
+
+        <div class="courses-grid" id="catalog-grid">
+          ${
+            filtered.length
+              ? filtered.map(renderCourseCard).join('')
+              : `<div class="empty-state" style="grid-column:1 / -1;"><h3>لا توجد برامج مطابقة للبحث</h3><p>سيتم إضافة المزيد من كورسات الشهادات المهنية قريباً.</p></div>`
+          }
+        </div>
+      `;
+      bindSectionCommonEvents();
+    }
+  };
+
+  const navigateAction = (action) => {
+    if (action === 'home') {
+      activePortal = null;
+      selectedYear = null;
+      selectedDept = 'الكل';
+      searchQuery = '';
+      drawPortalContent();
+    } else if (action === 'college') {
+      activePortal = 'college';
+      selectedYear = null;
+      selectedDept = 'الكل';
+      searchQuery = '';
+      drawPortalContent();
+    }
+  };
+
+  const bindSectionCommonEvents = () => {
+    const slot = container.querySelector('#portals-dynamic-slot');
+    if (!slot) return;
+
+    slot.querySelectorAll('[data-crumb]').forEach((btn) => {
+      btn.addEventListener('click', () => navigateAction(btn.dataset.crumb));
+    });
+
+    slot.querySelector('#portal-back-btn')?.addEventListener('click', (e) => {
+      navigateAction(e.currentTarget.dataset.back);
+    });
+
+    const searchInput = slot.querySelector('#section-search');
+    if (searchInput) {
+      searchInput.addEventListener('input', (e) => {
+        const pos = e.target.selectionStart;
+        searchQuery = e.target.value;
+        drawPortalContent();
+        const nextInput = container.querySelector('#section-search');
+        if (nextInput) {
+          nextInput.focus();
+          if (typeof pos === 'number') nextInput.setSelectionRange(pos, pos);
+        }
+      });
+    }
+  };
 
   container.innerHTML = `
     <section class="hero-section">
       <div class="container hero-grid">
         <div>
           <span class="hero-kicker">منصة عقل التعليمية — كلية الأعمال</span>
-          <h1 class="hero-title">تفوّقك في كلية الأعمال يبدأ بشرح منهجي منظم ومذاكرة ذكية</h1>
+          <h1 class="hero-title">تفوّقك من المعادلة وحتى التخرج وسوق العمل يبدأ من هنا</h1>
           <p class="hero-subtitle">
-            محاضرات مسجلة، ملخصات مركزة، وبنوك أسئلة تفاعلية لمقررات المحاسبة والإدارة والاقتصاد والتمويل والتسويق من الفرقة الأولى حتى التخرج — باشتراك مباشر وسلس عبر فودافون كاش وإنستا باي.
+            ثلاث بوابات تعليمية منظمة تجمع بين تأهيل معادلة كلية الأعمال، ومقررات الفرق الأربع لكلية التجارة والأعمال، وبرامج الشهادات المهنية — باشتراك مباشر عبر فودافون كاش وإنستا باي.
           </p>
           <div class="hero-cta">
-            <a href="#catalog-section" class="btn btn--primary btn--lg" id="hero-browse-btn">تصفح مقررات الكلية</a>
+            <button type="button" class="btn btn--primary btn--lg" id="hero-browse-btn">استعراض الأقسام الثلاثة</button>
             ${
               state.user
                 ? `<a href="${state.user.role === 'admin' ? '#/admin' : state.user.role === 'instructor' ? '#/instructor' : '#/student'}" class="btn btn--secondary btn--lg">الانتقال إلى لوحتي</a>`
@@ -111,16 +465,16 @@ export async function renderLandingView(container) {
           </div>
           <div class="hero-metrics num">
             <div class="hero-metric">
+              <strong>٣ بوابات</strong>
+              <span>معادلة • كلية • شهادات مهنية</span>
+            </div>
+            <div class="hero-metric">
               <strong>${cachedStats.coursesCount}+</strong>
-              <span>مقررات جامعية معتمدة</span>
+              <span>مقررات وبرامج معتمدة</span>
             </div>
             <div class="hero-metric">
               <strong>${cachedStats.lessonsCount}+</strong>
-              <span>محاضرة وملخص منهجي</span>
-            </div>
-            <div class="hero-metric">
-              <strong>٣ أدوار</strong>
-              <span>أدمن • محاضر • طالب</span>
+              <span>محاضرة وملزمة PDF</span>
             </div>
           </div>
         </div>
@@ -140,109 +494,16 @@ export async function renderLandingView(container) {
       </div>
     </section>
 
-    <section class="section" id="catalog-section">
-      <div class="container">
-        <div class="eq-banner" id="equivalence-banner">
-          <div>
-            <span class="eq-banner-kicker">ما قبل الكلية — مسار التأهيل الكامل</span>
-            <h2>قسم معادلة كلية الأعمال (ما قبل الكلية)</h2>
-            <p>
-              تأهيل شامل ومكثف لطلبة الدبلومات الفنية والمعاهد لاجتياز امتحان معادلة كلية الأعمال بنجاح — محاضرات مسجلة، ملزمات PDF، وبنوك أسئلة محلولة للمواد الأربع.
-            </p>
-            <div class="eq-banner-tags">
-              <span class="eq-tag">اللغة الإنجليزية (EQ-101)</span>
-              <span class="eq-tag">الرياضة البحتة (EQ-102)</span>
-              <span class="eq-tag">السلوك التنظيمي (EQ-103)</span>
-              <span class="eq-tag">نظم ومعلومات (EQ-104)</span>
-            </div>
-          </div>
-          <div>
-            <button type="button" class="btn btn--lg eq-banner-action" id="eq-quick-filter-btn">
-              عرض مواد المعادلة الآن
-            </button>
-          </div>
-        </div>
-
-        <div class="section-head">
-          <div>
-            <h2>دليل مقررات كلية الأعمال والمعادلة</h2>
-            <p>اختر معادلة كلية الأعمال أو فرقتك الدراسية والقسم لتصفية المواد المناسبة لجدولك</p>
-          </div>
-        </div>
-
-        <div class="filter-bar">
-          <div class="filter-row">
-            <div class="pill-group" id="year-filter-group">
-              ${['الكل', ...ACADEMIC_YEARS]
-                .map(
-                  (y) =>
-                    `<button type="button" class="filter-pill ${y === selectedYear ? 'is-active' : ''}" data-year="${esc(y)}">${esc(y)}</button>`
-                )
-                .join('')}
-            </div>
-
-            <div class="search-input-wrap">
-              <input type="search" id="catalog-search" class="input" placeholder="ابحث باسم المقرر أو الكود أو المحاضر..." />
-            </div>
-          </div>
-
-          <div class="filter-row">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <label for="dept-filter" style="font-family:var(--font-display);font-weight:700;font-size:0.86rem;color:var(--ink-secondary);">القسم:</label>
-              <select id="dept-filter" class="select" style="width:auto;min-width:210px;padding:7px 12px;">
-                <option value="الكل">جميع أقسام كلية الأعمال</option>
-                ${DEPARTMENTS.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
-              </select>
-            </div>
-            <span class="field-hint" id="catalog-count-label">إجمالي المقررات المعروضة: ${courses.length}</span>
-          </div>
-        </div>
-
-        <div class="courses-grid" id="catalog-grid"></div>
-      </div>
+    <section class="section" id="portals-section">
+      <div class="container" id="portals-dynamic-slot"></div>
     </section>
   `;
 
-  renderCards();
-
-  const refresh = async () => {
-    await fetchCatalog();
-    renderCards();
-    const countEl = container.querySelector('#catalog-count-label');
-    if (countEl) countEl.textContent = `إجمالي المقررات المعروضة: ${courses.length}`;
-  };
-
-  const selectYearFilter = async (yearVal) => {
-    selectedYear = yearVal;
-    container.querySelectorAll('#year-filter-group [data-year]').forEach((b) =>
-      b.classList.toggle('is-active', b.dataset.year === yearVal)
-    );
-    await refresh();
-  };
-
-  container.querySelectorAll('#year-filter-group [data-year]').forEach((btn) => {
-    btn.addEventListener('click', () => selectYearFilter(btn.dataset.year));
+  container.querySelector('#hero-browse-btn')?.addEventListener('click', () => {
+    container.querySelector('#portals-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  container.querySelector('#eq-quick-filter-btn')?.addEventListener('click', async () => {
-    selectedDept = 'الكل';
-    const deptEl = container.querySelector('#dept-filter');
-    if (deptEl) deptEl.value = 'الكل';
-    await selectYearFilter('معادلة كلية الأعمال');
-    container.querySelector('#catalog-grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-
-  container.querySelector('#dept-filter')?.addEventListener('change', async (e) => {
-    selectedDept = e.target.value;
-    await refresh();
-  });
-
-  let searchTimer = null;
-  container.querySelector('#catalog-search')?.addEventListener('input', (e) => {
-    searchQuery = e.target.value;
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(refresh, 240);
-  });
+  drawPortalContent();
 }
 
 export async function renderCourseDetailView(container, courseId) {

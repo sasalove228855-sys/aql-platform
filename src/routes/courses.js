@@ -45,7 +45,8 @@ router.get('/', optionalAuth, (req, res) => {
         WHEN 'الفرقة الثانية' THEN 2
         WHEN 'الفرقة الثالثة' THEN 3
         WHEN 'الفرقة الرابعة' THEN 4
-        ELSE 5
+        WHEN 'الشهادات المهنية' THEN 5
+        ELSE 6
       END,
       c.id ASC
   `;

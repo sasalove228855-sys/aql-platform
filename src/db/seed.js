@@ -9,6 +9,7 @@ function seedIfEmpty(force = false) {
   if (existingUsers > 0 && !force) {
     ensureDefaultSettings(db);
     ensureEquivalenceCourses(db);
+    ensureProfessionalCourses(db);
     return false;
   }
 
@@ -16,6 +17,7 @@ function seedIfEmpty(force = false) {
 
   if (existingUsers > 0 && force) {
     ensureEquivalenceCourses(db);
+    ensureProfessionalCourses(db);
     return false;
   }
 
@@ -636,6 +638,7 @@ function seedIfEmpty(force = false) {
   insertProgress.run(studentSalmaId, c4l1);
 
   ensureEquivalenceCourses(db);
+  ensureProfessionalCourses(db);
 
   return true;
 }
@@ -832,6 +835,162 @@ function ensureEquivalenceCourses(db = getDb()) {
   return added;
 }
 
+/**
+ * Idempotently guarantees starter "الشهادات المهنية" courses (PRO-101..PRO-103) exist without duplicates.
+ */
+function ensureProfessionalCourses(db = getDb()) {
+  const instructor =
+    db.prepare("SELECT id FROM users WHERE role = 'instructor' ORDER BY id ASC LIMIT 1").get() ||
+    db.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1").get();
+
+  if (!instructor) return 0;
+
+  const findByCode = db.prepare('SELECT id FROM courses WHERE code = ?');
+  const insertCourse = db.prepare(`
+    INSERT INTO courses (title, code, description, instructor_id, academic_year, department, semester, price_egp, cover_image, is_published)
+    VALUES (?, ?, ?, ?, 'الشهادات المهنية', 'الشهادات المهنية وسوق العمل', 'تأهيل مهني مستمر', ?, ?, 1)
+  `);
+  const insertLesson = db.prepare(`
+    INSERT INTO lessons (course_id, title, summary, video_url, attachment_label, attachment_url, duration_minutes, order_index, is_free_preview)
+    VALUES (?, ?, ?, '', ?, '', ?, ?, ?)
+  `);
+  const insertQuiz = db.prepare(`
+    INSERT INTO quizzes (course_id, question, option_a, option_b, option_c, option_d, correct_option, explanation)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const proCourses = [
+    {
+      code: 'PRO-101',
+      title: 'المحاسب المالي المحترف (PFA) وإكسل المحاسبي العملي',
+      description:
+        'تأهيل عملي لسوق العمل المصري من دفتر اليومية الأمريكي على Excel وحتى إعداد القوائم المالية والضرائب الإلكترونية والفاتورة الإلكترونية.',
+      price: 350,
+      cover: '/assets/course_accounting_cover.jpg',
+      lessons: [
+        {
+          title: 'تصميم نظام محاسبي كامل على Excel (اليومية الأمريكية وميزان المراجعة)',
+          summary:
+            'تطبيق عملي لبناء شجرة الحسابات والربط التلقائي بين اليومية الأمريكية وحسابات الأستاذ العام وميزان المراجعة.',
+          attachment: 'شيت اليومية الأمريكية الجاهز — PFA',
+          duration: 55,
+          preview: 1,
+        },
+        {
+          title: 'التطبيق العملي للضريبة على القيمة المضافة والإقرارات الإلكترونية',
+          summary:
+            'فهم المعالجة المحاسبية لضريبة القيمة المضافة وضريبة الخصم والتحصيل وكيفية تجهيز الإقرار الشهري بدقة.',
+          attachment: 'دليل الضرائب الإلكترونية للمحاسب المبتدئ',
+          duration: 50,
+          preview: 0,
+        },
+      ],
+      quiz: {
+        question: 'أي دالة في Excel تُستخدم لتجميع قيم حساب معين بشرط كود الحساب من دفتر اليومية؟',
+        a: 'SUMIF / SUMIFS',
+        b: 'COUNTBLANK',
+        c: 'CONCAT',
+        d: 'NOW',
+        correct: 'a',
+        explanation: 'دالة SUMIF أو SUMIFS تجمع الأرقام المطابقة لشرط محدد مثل كود الحساب أو اسم العميل.',
+      },
+    },
+    {
+      code: 'PRO-102',
+      title: 'التحليل المالي والنمذجة المالية للشركات (FMVA Track)',
+      description:
+        'بناء النماذج المالية المتكاملة (3-Statement Financial Model)، تقييم الشركات بالتدفقات النقدية المخصومة (DCF)، وإعداد تقارير الإدارة العليا.',
+      price: 420,
+      cover: '/assets/course_finance_cover.jpg',
+      lessons: [
+        {
+          title: 'بناء نموذج القوائم المالية الثلاث المترابطة (3-Statement Model)',
+          summary:
+            'ربط قائمة الدخل والميزانية العمومية وقائمة التدفقات النقدية بديناميكية كاملة وتحليل حساسية الافتراضات.',
+          attachment: 'نموذج التحليل المالي التطبيقي — FMVA',
+          duration: 60,
+          preview: 1,
+        },
+        {
+          title: 'تقييم الشركات باستخدام التدفقات النقدية المخصومة (DCF & WACC)',
+          summary:
+            'حساب متوسط التكلفة المرجحة لرأس المال WACC وتقدير القيمة النهائية Terminal Value لتحديد القيمة العادلة للسهم.',
+          attachment: 'ملخص معادلات التقييم المالي',
+          duration: 58,
+          preview: 0,
+        },
+      ],
+      quiz: {
+        question: 'يُستخدم معدل WACC في نموذج تقييم التدفقات النقدية المخصومة (DCF) بوصفه:',
+        a: 'معدل الخصم للتدفقات النقدية الحرة للشركة (FCFF)',
+        b: 'نسبة السيولة السريعة',
+        c: 'معدل دوران المخزون',
+        d: 'معدل الضريبة المقطوعة',
+        correct: 'a',
+        explanation: 'WACC يمثل متوسط تكلفة التمويل المرجحة ويُستخدم لخصم التدفقات النقدية الحرة للشركة لإيجاد قيمتها الحالية.',
+      },
+    },
+    {
+      code: 'PRO-103',
+      title: 'المدخل التطبيقي لشهادة المحاسب الإداري المعتمد (CMA — Part 1)',
+      description:
+        'تأسيس قوي لمحاور شهادة CMA الدولية: التقارير المالية الخارجية، التخطيط والموازنات التقديرية، وإدارة التكاليف والانحرافات بأسئلة محاكاة دولية.',
+      price: 480,
+      cover: '/assets/course_management_cover.jpg',
+      lessons: [
+        {
+          title: 'الموازنات التقديرية الشاملة (Master Budget) والموازنات المرنة',
+          summary:
+            'إعداد موازنة المبيعات والإنتاج والنقدية وتحليل الفروق بين الأداء الفعلي والموازنة المرنة.',
+          attachment: 'ملخص وحدة الموازنات — CMA Part 1',
+          duration: 54,
+          preview: 1,
+        },
+        {
+          title: 'تحليل انحرافات التكاليف المعيارية (Standard Costing & Variances)',
+          summary:
+            'حساب انحرافات السعر والكمية للمواد المباشرة وانحرافات المعدل والكفاءة للأجور المباشرة بأسئلة امتحانات CMA.',
+          attachment: 'بنك أسئلة تدريبية — CMA Part 1',
+          duration: 56,
+          preview: 0,
+        },
+      ],
+      quiz: {
+        question: 'تُعد الموازنة المرنة (Flexible Budget) أكثر دقة لتقييم الأداء لأنها:',
+        a: 'تعتمد على حجم النشاط الفعلي المحقق بدلاً من الحجم المخطط فقط',
+        b: 'تتجاهل التكاليف المتغيرة تماماً',
+        c: 'تُعد مرة واحدة كل خمس سنوات',
+        d: 'تقتصر على الإيرادات دون المصروفات',
+        correct: 'a',
+        explanation: 'الموازنة المرنة تُضبط وفق مستوى النشاط الفعلي مما يعزل أثر اختلاف الحجم عن كفاءة التكلفة.',
+      },
+    },
+  ];
+
+  let added = 0;
+  for (const item of proCourses) {
+    if (findByCode.get(item.code)) continue;
+    const courseId = insertCourse.run(
+      item.title,
+      item.code,
+      item.description,
+      instructor.id,
+      item.price,
+      item.cover
+    ).lastInsertRowid;
+
+    item.lessons.forEach((l, idx) => {
+      insertLesson.run(courseId, l.title, l.summary, l.attachment, l.duration, idx + 1, l.preview);
+    });
+
+    const q = item.quiz;
+    insertQuiz.run(courseId, q.question, q.a, q.b, q.c, q.d, q.correct, q.explanation);
+    added += 1;
+  }
+
+  return added;
+}
+
 function ensureDefaultSettings(db) {
   const defaults = [
     ['vodafone_cash_number', '01099887766'],
@@ -870,7 +1029,7 @@ function ensureDefaultSettings(db) {
 
 if (require.main === module) {
   const seeded = seedIfEmpty(false);
-  console.log(seeded ? 'Aql Platform database seeded successfully.' : 'Database already contains data (equivalence courses verified).');
+  console.log(seeded ? 'Aql Platform database seeded successfully.' : 'Database already contains data (equivalence & professional courses verified).');
 }
 
-module.exports = { seedIfEmpty, ensureEquivalenceCourses };
+module.exports = { seedIfEmpty, ensureEquivalenceCourses, ensureProfessionalCourses };

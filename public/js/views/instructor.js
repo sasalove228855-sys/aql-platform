@@ -1,6 +1,6 @@
-import { apiRequest, uploadFileWithProgress } from '../api.js';
-import { ACADEMIC_YEARS, DEPARTMENTS, SEMESTERS, COVER_OPTIONS, state } from '../state.js';
-import { esc, formatEGP, formatDate, openModal, renderLoading, showToast } from '../ui.js';
+import { apiRequest, uploadFileWithProgress } from '../api.js?v=2';
+import { ACADEMIC_YEARS, DEPARTMENTS, SEMESTERS, COVER_OPTIONS, state } from '../state.js?v=2';
+import { esc, formatEGP, formatDate, openModal, renderLoading, showToast } from '../ui.js?v=2';
 
 export async function renderInstructorView(container) {
   if (!state.user || !['instructor', 'admin'].includes(state.user.role)) {
