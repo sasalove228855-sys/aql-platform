@@ -1,4 +1,4 @@
-import { apiRequest } from '../api.js';
+import { apiRequest, uploadFileWithProgress } from '../api.js';
 import { ACADEMIC_YEARS, DEPARTMENTS, SEMESTERS, COVER_OPTIONS, state } from '../state.js';
 import { esc, formatEGP, formatDate, openModal, renderLoading, showToast } from '../ui.js';
 
@@ -334,7 +334,12 @@ export async function renderInstructorView(container) {
                             <div class="lesson-item" style="cursor:default;">
                               <div>
                                 <strong style="display:block;font-size:0.9rem;">${l.order_index}. ${esc(l.title)}</strong>
-                                <small style="color:var(--ink-muted);">${l.duration_minutes} دقيقة ${l.is_free_preview ? '• معاينة مجانية' : ''}</small>
+                                <small style="color:var(--ink-muted);">
+                                  ${l.duration_minutes} دقيقة
+                                  ${l.is_free_preview ? '• معاينة مجانية' : ''}
+                                  ${l.video_url ? '• فيديو' : ''}
+                                  ${l.attachment_url && (l.attachment_url.startsWith('/uploads/pdfs/') || /\.pdf$/i.test(l.attachment_url)) ? '• PDF' : ''}
+                                </small>
                               </div>
                               <button type="button" class="btn btn--danger btn--sm" data-del-lesson="${l.id}">حذف</button>
                             </div>
@@ -352,29 +357,77 @@ export async function renderInstructorView(container) {
                     <label for="l-title">عنوان المحاضرة</label>
                     <input class="input" id="l-title" name="title" required placeholder="مثال: التسويات الجردية للإيرادات والمصروفات" />
                   </div>
-                  <div class="form-grid form-grid--2">
-                    <div class="field">
-                      <label for="l-dur">المدة (دقيقة)</label>
-                      <input class="input num" id="l-dur" name="duration_minutes" type="number" min="5" value="45" />
-                    </div>
-                    <div class="field">
-                      <label for="l-attach">اسم الملخص المرفق</label>
-                      <input class="input" id="l-attach" name="attachment_label" placeholder="ملخص المحاضرة (PDF)" />
-                    </div>
-                  </div>
+
                   <div class="field">
-                    <label for="l-video">رابط الفيديو المحمي (Bunny Stream / Vimeo / YouTube / MP4)</label>
-                    <input class="input mono" id="l-video" name="video_url" placeholder="https://iframe.mediadelivery.net/embed/... أو vimeo.com/... أو youtu.be/..." />
+                    <label for="l-dur">مدة المحاضرة (دقيقة)</label>
+                    <input class="input num" id="l-dur" name="duration_minutes" type="number" min="5" value="45" />
                   </div>
+
+                  <!-- Direct MP4/WebM Video Upload + External URL -->
+                  <div class="field">
+                    <label>فيديو المحاضرة (رفع مباشر من الجهاز أو رابط خارجي)</label>
+                    <div class="upload-box">
+                      <div class="upload-box-row">
+                        <div>
+                          <strong style="display:block;font-size:0.86rem;">رفع ملف فيديو MP4 / WebM مباشر (حتى 500MB)</strong>
+                          <span class="field-hint" id="vid-upload-status">يدعم البث المتدرج (HTTP Range Streaming) والتقديم والتأخير بسلاسة</span>
+                        </div>
+                        <label class="btn btn--secondary btn--sm" style="cursor:pointer;">
+                          اختيار فيديو
+                          <input type="file" id="l-video-file" accept="video/mp4,video/webm,video/ogg,.mp4,.webm,.ogg" hidden />
+                        </label>
+                      </div>
+                      <div class="upload-progress-wrap" id="vid-upload-progress-wrap" hidden>
+                        <div class="upload-progress-meta">
+                          <span id="vid-upload-label">جاري رفع الفيديو...</span>
+                          <span class="num" id="vid-upload-pct">0%</span>
+                        </div>
+                        <div class="progress-track">
+                          <div class="progress-fill" id="vid-upload-bar" style="width:0%;"></div>
+                        </div>
+                      </div>
+                    </div>
+                    <input class="input mono" id="l-video" name="video_url" style="margin-top:6px;" placeholder="أو الصق رابط خارجي: Bunny Stream / Vimeo / YouTube / MP4" />
+                  </div>
+
+                  <!-- Direct PDF Upload + Label -->
+                  <div class="field">
+                    <label>ملزمة / ملخص المحاضرة (PDF)</label>
+                    <div class="upload-box">
+                      <div class="upload-box-row">
+                        <div>
+                          <strong style="display:block;font-size:0.86rem;">رفع ملف PDF مباشر من الجهاز (حتى 50MB)</strong>
+                          <span class="field-hint" id="pdf-upload-status">سيتم حفظ رابط الملزمة تلقائياً ليظهر زر الفتح والتحميل للطالب</span>
+                        </div>
+                        <label class="btn btn--secondary btn--sm" style="cursor:pointer;">
+                          اختيار ملف PDF
+                          <input type="file" id="l-pdf-file" accept="application/pdf,.pdf" hidden />
+                        </label>
+                      </div>
+                      <div class="upload-progress-wrap" id="pdf-upload-progress-wrap" hidden>
+                        <div class="upload-progress-meta">
+                          <span id="pdf-upload-label">جاري رفع الملزمة...</span>
+                          <span class="num" id="pdf-upload-pct">0%</span>
+                        </div>
+                        <div class="progress-track">
+                          <div class="progress-fill" id="pdf-upload-bar" style="width:0%;"></div>
+                        </div>
+                      </div>
+                    </div>
+                    <input type="hidden" id="l-attach-url" name="attachment_url" value="" />
+                    <input class="input" id="l-attach" name="attachment_label" style="margin-top:6px;" placeholder="اسم الملزمة الظاهر للطالب (مثال: ملزمة المحاضرة الأولى PDF)" />
+                  </div>
+
                   <div class="field">
                     <label for="l-summary">ملخص ونقاط المحاضرة</label>
                     <textarea class="textarea" id="l-summary" name="summary" required placeholder="اكتب أهم المفاهيم والقوانين التي تتناولها المحاضرة..."></textarea>
                   </div>
+
                   <label style="display:flex;align-items:center;gap:8px;font-size:0.88rem;cursor:pointer;">
                     <input type="checkbox" name="is_free_preview" />
                     إتاحة هذه المحاضرة كمعاينة مجانية للزوار
                   </label>
-                  <button type="submit" class="btn btn--primary">إضافة المحاضرة للمقرر</button>
+                  <button type="submit" class="btn btn--primary" id="add-lesson-submit-btn">إضافة المحاضرة للمقرر</button>
                 </form>
               </div>
             </div>
@@ -487,8 +540,114 @@ export async function renderInstructorView(container) {
       });
     });
 
+    let activeUploads = 0;
+    const syncSubmitBtn = () => {
+      const btn = container.querySelector('#add-lesson-submit-btn');
+      if (!btn) return;
+      btn.disabled = activeUploads > 0;
+      btn.textContent = activeUploads > 0 ? 'جاري رفع الملفات...' : 'إضافة المحاضرة للمقرر';
+    };
+
+    container.querySelector('#l-video-file')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 500 * 1024 * 1024) {
+        showToast('حجم الفيديو يجب ألا يتجاوز 500 ميجابايت', 'error');
+        return;
+      }
+
+      const wrap = container.querySelector('#vid-upload-progress-wrap');
+      const bar = container.querySelector('#vid-upload-bar');
+      const pctEl = container.querySelector('#vid-upload-pct');
+      const lblEl = container.querySelector('#vid-upload-label');
+      const statusEl = container.querySelector('#vid-upload-status');
+      const urlInput = container.querySelector('#l-video');
+
+      wrap.hidden = false;
+      bar.style.width = '0%';
+      pctEl.textContent = '0%';
+      lblEl.textContent = `جاري رفع: ${file.name}`;
+      activeUploads += 1;
+      syncSubmitBtn();
+
+      try {
+        const res = await uploadFileWithProgress(
+          '/api/instructor/upload/video',
+          file,
+          'video',
+          (pct) => {
+            bar.style.width = `${pct}%`;
+            pctEl.textContent = `${pct}%`;
+          }
+        );
+        urlInput.value = res.url;
+        lblEl.textContent = `✓ تم رفع الفيديو بنجاح (${(file.size / (1024 * 1024)).toFixed(1)} MB)`;
+        statusEl.innerHTML = `<span class="badge badge--success">تم الرفع: ${esc(res.original_name || file.name)}</span>`;
+        showToast(res.message, 'success');
+      } catch (err) {
+        lblEl.textContent = 'فشل رفع الفيديو';
+        showToast(err.message, 'error');
+      } finally {
+        activeUploads = Math.max(0, activeUploads - 1);
+        syncSubmitBtn();
+      }
+    });
+
+    container.querySelector('#l-pdf-file')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 50 * 1024 * 1024) {
+        showToast('حجم ملف الـ PDF يجب ألا يتجاوز 50 ميجابايت', 'error');
+        return;
+      }
+
+      const wrap = container.querySelector('#pdf-upload-progress-wrap');
+      const bar = container.querySelector('#pdf-upload-bar');
+      const pctEl = container.querySelector('#pdf-upload-pct');
+      const lblEl = container.querySelector('#pdf-upload-label');
+      const statusEl = container.querySelector('#pdf-upload-status');
+      const attachUrlInput = container.querySelector('#l-attach-url');
+      const attachLabelInput = container.querySelector('#l-attach');
+
+      wrap.hidden = false;
+      bar.style.width = '0%';
+      pctEl.textContent = '0%';
+      lblEl.textContent = `جاري رفع: ${file.name}`;
+      activeUploads += 1;
+      syncSubmitBtn();
+
+      try {
+        const res = await uploadFileWithProgress(
+          '/api/instructor/upload/pdf',
+          file,
+          'pdf',
+          (pct) => {
+            bar.style.width = `${pct}%`;
+            pctEl.textContent = `${pct}%`;
+          }
+        );
+        attachUrlInput.value = res.url;
+        if (!attachLabelInput.value.trim()) {
+          attachLabelInput.value = res.original_name || file.name;
+        }
+        lblEl.textContent = `✓ تم رفع الملزمة بنجاح (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+        statusEl.innerHTML = `<span class="badge badge--success">ملزمة PDF جاهزة: ${esc(res.original_name || file.name)}</span>`;
+        showToast(res.message, 'success');
+      } catch (err) {
+        lblEl.textContent = 'فشل رفع ملف PDF';
+        showToast(err.message, 'error');
+      } finally {
+        activeUploads = Math.max(0, activeUploads - 1);
+        syncSubmitBtn();
+      }
+    });
+
     container.querySelector('#add-lesson-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (activeUploads > 0) {
+        showToast('يرجى الانتظار حتى اكتمال رفع الملفات', 'error');
+        return;
+      }
       const fd = new FormData(e.currentTarget);
       const payload = Object.fromEntries(fd.entries());
       payload.is_free_preview = fd.get('is_free_preview') === 'on';

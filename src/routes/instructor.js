@@ -1,10 +1,65 @@
 const express = require('express');
+const multer = require('multer');
 const { getDb } = require('../db/database');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const { videoUploadMiddleware, pdfUploadMiddleware } = require('../utils/uploads');
 
 const router = express.Router();
 
 router.use(requireAuth, requireRole('instructor', 'admin'));
+
+function decodeOriginalFilename(rawName) {
+  try {
+    return Buffer.from(String(rawName || ''), 'latin1').toString('utf8');
+  } catch {
+    return String(rawName || '');
+  }
+}
+
+// Direct MP4 / WebM / Ogg video upload (up to 500MB)
+router.post('/upload/video', (req, res) => {
+  videoUploadMiddleware(req, res, (err) => {
+    if (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ error: 'حجم الفيديو يتجاوز الحد الأقصى المسموح به (500 ميجابايت)' });
+      }
+      return res.status(400).json({ error: err.message || 'تعذر رفع ملف الفيديو' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'يرجى اختيار ملف فيديو MP4 أو WebM للرفع' });
+    }
+    res.status(201).json({
+      message: 'تم رفع ملف الفيديو بنجاح',
+      url: `/uploads/videos/${req.file.filename}`,
+      filename: req.file.filename,
+      original_name: decodeOriginalFilename(req.file.originalname),
+      size: req.file.size,
+    });
+  });
+});
+
+// Direct PDF handout upload (up to 50MB)
+router.post('/upload/pdf', (req, res) => {
+  pdfUploadMiddleware(req, res, (err) => {
+    if (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ error: 'حجم ملف الـ PDF يتجاوز الحد الأقصى المسموح به (50 ميجابايت)' });
+      }
+      return res.status(400).json({ error: err.message || 'تعذر رفع ملف الـ PDF' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'يرجى اختيار ملف PDF للرفع' });
+    }
+    const originalName = decodeOriginalFilename(req.file.originalname);
+    res.status(201).json({
+      message: 'تم رفع ملف الملزمة (PDF) بنجاح',
+      url: `/uploads/pdfs/${req.file.filename}`,
+      filename: req.file.filename,
+      original_name: originalName,
+      size: req.file.size,
+    });
+  });
+});
 
 function assertCourseOwnership(db, courseId, user) {
   const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);

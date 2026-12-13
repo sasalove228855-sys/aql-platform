@@ -85,3 +85,40 @@ export function fileToDataUrl(file) {
     reader.readAsDataURL(file);
   });
 }
+
+export function uploadFileWithProgress(path, file, fieldName, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', path, true);
+
+    const token = getToken();
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('X-Device-Id', getDeviceId());
+    xhr.setRequestHeader('X-Device-Label', getDeviceLabel());
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && typeof onProgress === 'function') {
+        const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
+        onProgress(pct, event.loaded, event.total);
+      }
+    };
+
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText || '{}');
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data);
+      } else {
+        reject(new Error(data.error || 'تعذر رفع الملف، يرجى المحاولة مرة أخرى'));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error('فشل الاتصال بالخادم أثناء رفع الملف'));
+
+    const formData = new FormData();
+    formData.append(fieldName, file);
+    xhr.send(formData);
+  });
+}

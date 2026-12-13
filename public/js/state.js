@@ -1,8 +1,15 @@
 import { apiRequest, getToken, setToken } from './api.js';
 
-export const ACADEMIC_YEARS = ['الفرقة الأولى', 'الفرقة الثانية', 'الفرقة الثالثة', 'الفرقة الرابعة'];
+export const ACADEMIC_YEARS = [
+  'معادلة كلية الأعمال',
+  'الفرقة الأولى',
+  'الفرقة الثانية',
+  'الفرقة الثالثة',
+  'الفرقة الرابعة',
+];
 
 export const DEPARTMENTS = [
+  'معادلة كلية الأعمال',
   'الشعبة العامة',
   'المحاسبة',
   'إدارة الأعمال',

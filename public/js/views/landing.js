@@ -142,10 +142,31 @@ export async function renderLandingView(container) {
 
     <section class="section" id="catalog-section">
       <div class="container">
+        <div class="eq-banner" id="equivalence-banner">
+          <div>
+            <span class="eq-banner-kicker">ما قبل الكلية — مسار التأهيل الكامل</span>
+            <h2>قسم معادلة كلية الأعمال (ما قبل الكلية)</h2>
+            <p>
+              تأهيل شامل ومكثف لطلبة الدبلومات الفنية والمعاهد لاجتياز امتحان معادلة كلية الأعمال بنجاح — محاضرات مسجلة، ملزمات PDF، وبنوك أسئلة محلولة للمواد الأربع.
+            </p>
+            <div class="eq-banner-tags">
+              <span class="eq-tag">اللغة الإنجليزية (EQ-101)</span>
+              <span class="eq-tag">الرياضة البحتة (EQ-102)</span>
+              <span class="eq-tag">السلوك التنظيمي (EQ-103)</span>
+              <span class="eq-tag">نظم ومعلومات (EQ-104)</span>
+            </div>
+          </div>
+          <div>
+            <button type="button" class="btn btn--lg eq-banner-action" id="eq-quick-filter-btn">
+              عرض مواد المعادلة الآن
+            </button>
+          </div>
+        </div>
+
         <div class="section-head">
           <div>
-            <h2>دليل مقررات كلية الأعمال</h2>
-            <p>اختر الفرقة الدراسية والقسم لتصفية المواد المناسبة لجدولك الجامعي</p>
+            <h2>دليل مقررات كلية الأعمال والمعادلة</h2>
+            <p>اختر معادلة كلية الأعمال أو فرقتك الدراسية والقسم لتصفية المواد المناسبة لجدولك</p>
           </div>
         </div>
 
@@ -191,14 +212,24 @@ export async function renderLandingView(container) {
     if (countEl) countEl.textContent = `إجمالي المقررات المعروضة: ${courses.length}`;
   };
 
+  const selectYearFilter = async (yearVal) => {
+    selectedYear = yearVal;
+    container.querySelectorAll('#year-filter-group [data-year]').forEach((b) =>
+      b.classList.toggle('is-active', b.dataset.year === yearVal)
+    );
+    await refresh();
+  };
+
   container.querySelectorAll('#year-filter-group [data-year]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      selectedYear = btn.dataset.year;
-      container.querySelectorAll('#year-filter-group [data-year]').forEach((b) =>
-        b.classList.toggle('is-active', b === btn)
-      );
-      await refresh();
-    });
+    btn.addEventListener('click', () => selectYearFilter(btn.dataset.year));
+  });
+
+  container.querySelector('#eq-quick-filter-btn')?.addEventListener('click', async () => {
+    selectedDept = 'الكل';
+    const deptEl = container.querySelector('#dept-filter');
+    if (deptEl) deptEl.value = 'الكل';
+    await selectYearFilter('معادلة كلية الأعمال');
+    container.querySelector('#catalog-grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
   container.querySelector('#dept-filter')?.addEventListener('change', async (e) => {
@@ -398,7 +429,7 @@ export async function renderCourseDetailView(container, courseId) {
               media.type === 'iframe'
                 ? `<iframe src="${esc(media.src)}" title="${esc(activeLesson.title)}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
                 : media.type === 'video'
-                ? `<video src="${esc(media.src)}" controls controlsList="nodownload noplaybackrate" disablePictureInPicture disableRemotePlayback oncontextmenu="return false;"></video>`
+                ? `<video src="${esc(media.src)}" controls controlsList="nodownload noplaybackrate" playsinline preload="metadata" disablePictureInPicture disableRemotePlayback oncontextmenu="return false;"></video>`
                 : `
                   <div class="lecture-board">
                     <div>
@@ -431,19 +462,33 @@ export async function renderCourseDetailView(container, courseId) {
               }
             </div>
             <p style="color:var(--ink-secondary);line-height:1.8;margin-bottom:16px;">${esc(activeLesson.summary)}</p>
-            ${
-              activeLesson.attachment_label
-                ? `
-                  <div style="padding:12px 15px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-                    <div>
-                      <strong style="display:block;font-size:0.9rem;">مرفقات وملخص المحاضرة</strong>
-                      <small style="color:var(--ink-secondary);">${esc(activeLesson.attachment_label)}</small>
-                    </div>
-                    <button type="button" class="btn btn--secondary btn--sm" id="download-sheet-btn">تحميل الملخص</button>
+            ${(() => {
+              const attachUrl = String(activeLesson.attachment_url || '').trim();
+              const isRealFile =
+                attachUrl.startsWith('/uploads/pdfs/') ||
+                /\.pdf(\?.*)?$/i.test(attachUrl) ||
+                /^https?:\/\//i.test(attachUrl);
+              if (!activeLesson.attachment_label && !isRealFile) return '';
+              const label = activeLesson.attachment_label || 'ملزمة المحاضرة (PDF)';
+              return `
+                <div style="padding:12px 15px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                  <div>
+                    <strong style="display:block;font-size:0.9rem;">مرفقات وملزمة المحاضرة</strong>
+                    <small style="color:var(--ink-secondary);">${esc(label)}</small>
                   </div>
-                `
-                : ''
-            }
+                  <div class="actions-row">
+                    ${
+                      isRealFile
+                        ? `
+                          <a href="${esc(attachUrl)}" target="_blank" rel="noopener" class="btn btn--primary btn--sm" id="open-pdf-btn">فتح الملزمة (PDF)</a>
+                          <a href="${esc(attachUrl)}" download="${esc(label)}" class="btn btn--secondary btn--sm" id="download-pdf-btn">تحميل PDF</a>
+                        `
+                        : `<button type="button" class="btn btn--secondary btn--sm" id="download-sheet-btn">تحميل الملخص</button>`
+                    }
+                  </div>
+                </div>
+              `;
+            })()}
           </div>
         </div>
       `;

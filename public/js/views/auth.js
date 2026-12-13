@@ -78,7 +78,7 @@ export function renderAuthView(container, onAuthSuccess) {
                     <input class="input mono" id="reg-email" name="email" type="email" required placeholder="student@example.com" />
                   </div>
                   <div class="field">
-                    <label for="reg-phone">رقم الهاتف (واتساب / فودافون كاش)</label>
+                    <label for="reg-phone">رقم الهاتف (واتساب)</label>
                     <input class="input mono" id="reg-phone" name="phone" required placeholder="010XXXXXXXX" />
                   </div>
                 </div>

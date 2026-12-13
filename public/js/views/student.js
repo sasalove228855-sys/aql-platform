@@ -6,10 +6,151 @@ import {
   formatDate,
   paymentMethodBadge,
   paymentStatusBadge,
+  openModal,
   openReceiptLightbox,
   renderLoading,
   showToast,
 } from '../ui.js';
+
+function isPdfAttachment(url) {
+  const s = String(url || '').trim();
+  return s.startsWith('/uploads/pdfs/') || /\.pdf(\?.*)?$/i.test(s) || /^https?:\/\//i.test(s);
+}
+
+function openQuickStudyModal(courseId, courseTitle) {
+  openModal({
+    title: `قاعة المذاكرة — ${courseTitle}`,
+    large: true,
+    contentHtml: renderLoading('جاري تجهيز المحاضرات والملزمات...'),
+    async onMount(body) {
+      let data;
+      try {
+        data = await apiRequest(`/api/courses/${courseId}`);
+      } catch (err) {
+        body.innerHTML = `<div class="empty-state"><h3>تعذر فتح المقرر</h3><p>${esc(err.message)}</p></div>`;
+        return;
+      }
+
+      const lessons = data.lessons || [];
+      if (!lessons.length) {
+        body.innerHTML = `<div class="empty-state"><h3>لا توجد محاضرات بعد</h3><p>سيتم رفع المحاضرات قريباً.</p></div>`;
+        return;
+      }
+
+      let activeId = lessons[0].id;
+      let wmTimer = null;
+
+      const renderPlayer = () => {
+        if (wmTimer) {
+          clearInterval(wmTimer);
+          wmTimer = null;
+        }
+        const active = lessons.find((l) => l.id === activeId) || lessons[0];
+        const videoUrl = String(active.video_url || '').trim();
+        const isDirectVideo =
+          videoUrl.startsWith('/uploads/videos/') || /\.(mp4|webm|ogg)(\?.*)?$/i.test(videoUrl);
+        const watermarkOn = state.settings?.watermark_enabled !== 'false' && Boolean(state.user);
+        const hasPdf = isPdfAttachment(active.attachment_url);
+
+        body.innerHTML = `
+          <div class="video-shell" id="student-modal-video-shell" oncontextmenu="return false;" style="border-radius:12px;overflow:hidden;margin-bottom:16px;">
+            ${
+              watermarkOn
+                ? `
+                  <div class="video-watermark" id="student-modal-watermark" style="top:14%;left:12%;">
+                    <div>${esc(state.user.full_name)}${state.user.phone ? ` • ${esc(state.user.phone)}` : ''}</div>
+                    <div class="mono" style="font-size:0.7rem;opacity:0.9;">${esc(state.user.email)}</div>
+                  </div>
+                `
+                : ''
+            }
+            ${
+              isDirectVideo
+                ? `<video src="${esc(videoUrl)}" controls controlsList="nodownload" playsinline preload="metadata" disablePictureInPicture disableRemotePlayback oncontextmenu="return false;"></video>`
+                : `
+                  <div class="lecture-board">
+                    <div>
+                      <span class="lecture-board-tag">المحاضرة ${active.order_index} • ${active.duration_minutes} دقيقة</span>
+                      <h3>${esc(active.title)}</h3>
+                      <p>${esc(active.summary)}</p>
+                    </div>
+                  </div>
+                `
+            }
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+            <div>
+              <strong style="display:block;font-size:1rem;">${esc(active.title)}</strong>
+              <small style="color:var(--ink-muted);">${active.duration_minutes} دقيقة</small>
+            </div>
+            <div class="actions-row">
+              ${
+                hasPdf
+                  ? `
+                    <a href="${esc(active.attachment_url)}" target="_blank" rel="noopener" class="btn btn--primary btn--sm">فتح الملزمة (PDF)</a>
+                    <a href="${esc(active.attachment_url)}" download="${esc(active.attachment_label || 'handout.pdf')}" class="btn btn--secondary btn--sm">تحميل PDF</a>
+                  `
+                  : ''
+              }
+              <a href="#/course/${courseId}" class="btn btn--ghost btn--sm" id="student-open-full-course">صفحة المقرر الكاملة</a>
+            </div>
+          </div>
+
+          <div class="lesson-list" style="max-height:220px;overflow-y:auto;">
+            ${lessons
+              .map(
+                (l) => `
+                <button type="button" class="lesson-item ${l.id === active.id ? 'is-active' : ''}" data-ql="${l.id}">
+                  <div>
+                    <strong style="display:block;font-size:0.86rem;">${l.order_index}. ${esc(l.title)}</strong>
+                    <small style="color:var(--ink-muted);">${l.duration_minutes} دقيقة ${isPdfAttachment(l.attachment_url) ? '• ملزمة PDF' : ''}</small>
+                  </div>
+                  <span style="font-size:0.78rem;color:var(--brand-emerald);">${l.id === active.id ? 'يُعرض الآن' : 'تشغيل'}</span>
+                </button>
+              `
+              )
+              .join('')}
+          </div>
+        `;
+
+        body.querySelectorAll('[data-ql]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            activeId = Number(btn.dataset.ql);
+            renderPlayer();
+          });
+        });
+
+        body.querySelector('#student-open-full-course')?.addEventListener('click', () => {
+          document.getElementById('modal-close-btn')?.click();
+        });
+
+        const wm = body.querySelector('#student-modal-watermark');
+        if (wm) {
+          const pts = [
+            { top: '12%', left: '10%' },
+            { top: '72%', left: '52%' },
+            { top: '18%', left: '55%' },
+            { top: '70%', left: '12%' },
+          ];
+          let step = 0;
+          wmTimer = setInterval(() => {
+            if (!document.body.contains(wm)) {
+              clearInterval(wmTimer);
+              wmTimer = null;
+              return;
+            }
+            step = (step + 1) % pts.length;
+            wm.style.top = pts[step].top;
+            wm.style.left = pts[step].left;
+          }, 5500);
+        }
+      };
+
+      renderPlayer();
+    },
+  });
+}
 
 export async function renderStudentView(container, onProfileUpdated) {
   if (!state.user) {
@@ -112,7 +253,7 @@ export async function renderStudentView(container, onProfileUpdated) {
         panel.innerHTML = `
           <div class="empty-state">
             <h3>لم تشترك في أي مقرر بعد</h3>
-            <p style="margin-bottom:16px;">تصفح مقررات فرقتك الدراسية واشترك بسهولة عبر فودافون كاش أو إنستا باي.</p>
+            <p style="margin-bottom:16px;">تصفح مقررات فرقتك الدراسية أو معادلة كلية الأعمال واشترك بسهولة عبر فودافون كاش أو إنستا باي.</p>
             <a href="#/" class="btn btn--primary">استعراض دليل المقررات</a>
           </div>
         `;
@@ -144,7 +285,7 @@ export async function renderStudentView(container, onProfileUpdated) {
                       </div>
                     </div>
                     <div class="course-footer">
-                      <span class="field-hint">${c.last_quiz_score ? `آخر اختبار: ${esc(c.last_quiz_score)}` : `${c.quizzes_count} أسئلة تدريبية`}</span>
+                      <button type="button" class="btn btn--secondary btn--sm" data-quick-study="${c.id}" data-quick-title="${esc(c.title)}">فيديو و PDF</button>
                       <a href="#/course/${c.id}" class="btn btn--primary btn--sm">متابعة المذاكرة</a>
                     </div>
                   </div>
@@ -154,6 +295,12 @@ export async function renderStudentView(container, onProfileUpdated) {
               .join('')}
           </div>
         `;
+
+        panel.querySelectorAll('[data-quick-study]').forEach((btn) => {
+          btn.addEventListener('click', () =>
+            openQuickStudyModal(Number(btn.dataset.quickStudy), btn.dataset.quickTitle)
+          );
+        });
       }
     } else if (activeTab === 'payments') {
       if (!myPayments.length) {

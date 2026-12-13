@@ -972,6 +972,108 @@
   backdrop-filter: blur(2px);
 }
 
+/* Pre-College Equivalence Banner */
+.eq-banner {
+  margin-bottom: 26px;
+  padding: 24px 28px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(135deg, #0f4c3a 0%, #13362c 60%, #17273b 100%);
+  color: #ffffff;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.eq-banner-kicker {
+  display: inline-block;
+  padding: 3px 11px;
+  border-radius: var(--radius-full);
+  background: rgba(251, 245, 230, 0.14);
+  border: 1px solid rgba(235, 215, 167, 0.35);
+  color: #f3dca2;
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.eq-banner h2 {
+  color: #ffffff;
+  font-size: clamp(1.25rem, 2.2vw, 1.6rem);
+  font-weight: 800;
+  margin-bottom: 8px;
+}
+
+.eq-banner p {
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 0.92rem;
+  max-width: 60ch;
+  margin-bottom: 14px;
+}
+
+.eq-banner-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.eq-tag {
+  padding: 4px 11px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.12);
+  color: #f1f5f9;
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.eq-banner-action {
+  background: #ffffff;
+  color: var(--brand-emerald);
+  border-color: #ffffff;
+}
+
+.eq-banner-action:hover {
+  background: #f5f2e8;
+  color: var(--brand-emerald-hover);
+}
+
+/* Direct Video & PDF Upload Controls */
+.upload-box {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 13px 15px;
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.upload-box-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.upload-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.upload-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--brand-emerald);
+  font-weight: 700;
+}
+
 /* Footer */
 .site-footer {
   margin-top: auto;

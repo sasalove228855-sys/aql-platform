@@ -1,8 +1,8 @@
 const path = require('node:path');
 const express = require('express');
 const config = require('./config');
-const { seedIfEmpty } = require('./db/seed');
-const { UPLOADS_DIR } = require('./utils/uploads');
+const { seedIfEmpty, ensureEquivalenceCourses } = require('./db/seed');
+const { UPLOADS_DIR, streamVideoWithRange } = require('./utils/uploads');
 const { createRateLimiter } = require('./middleware/rateLimit');
 
 const authRoutes = require('./routes/auth');
@@ -18,12 +18,13 @@ if (config.trustProxy) {
   app.set('trust proxy', 1);
 }
 
-// Initialize database and optionally seed starter data on first boot
+// Initialize database, optionally seed starter data, and always ensure Equivalence courses exist
 if (config.seedDemoData) {
   seedIfEmpty(false);
 } else {
   const { getDb } = require('./db/database');
-  getDb();
+  const db = getDb();
+  ensureEquivalenceCourses(db);
 }
 
 app.use(express.json({ limit: '8mb' }));
@@ -60,8 +61,22 @@ const paymentSubmitLimiter = createRateLimiter({
   message: 'تم إرسال عدة طلبات دفع متتالية، يرجى الانتظار قليلاً قبل إعادة المحاولة',
 });
 
-// Serve static frontend and uploaded payment receipts
-app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d' }));
+// Smooth HTTP Range Streaming (206 Partial Content) for uploaded MP4/WebM lecture videos
+app.get('/uploads/videos/:filename', streamVideoWithRange);
+
+// Serve static frontend, uploaded receipts, and PDF handouts
+app.use(
+  '/uploads',
+  express.static(UPLOADS_DIR, {
+    maxAge: '7d',
+    setHeaders: (res, filePath) => {
+      if (filePath.toLowerCase().endsWith('.pdf')) {
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', 'inline');
+      }
+    },
+  })
+);
 app.use(
   express.static(path.join(__dirname, '..', 'public'), {
     maxAge: config.isProduction ? '1h' : 0,

@@ -1,11 +1,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const multer = require('multer');
 
 const UPLOADS_DIR = process.env.UPLOADS_DIR
   ? path.resolve(process.env.UPLOADS_DIR)
   : path.join(__dirname, '..', '..', 'uploads');
+const VIDEOS_DIR = path.join(UPLOADS_DIR, 'videos');
+const PDFS_DIR = path.join(UPLOADS_DIR, 'pdfs');
+
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024; // 5MB
+const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500MB
+const MAX_PDF_BYTES = 50 * 1024 * 1024; // 50MB
 
 const ALLOWED_MIME_EXT = {
   'image/jpeg': '.jpg',
@@ -14,13 +20,147 @@ const ALLOWED_MIME_EXT = {
   'image/webp': '.webp',
 };
 
+const ALLOWED_VIDEO_MIME = {
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/ogg': '.ogg',
+};
+
+const VIDEO_EXT_MIME = {
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ogg': 'video/ogg',
+};
+
 function ensureUploadsDir() {
-  if (!fs.existsSync(UPLOADS_DIR)) {
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  for (const dir of [UPLOADS_DIR, VIDEOS_DIR, PDFS_DIR]) {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
   }
 }
 
 ensureUploadsDir();
+
+/**
+ * Multer disk storage for direct MP4/WebM/Ogg lecture videos (up to 500MB)
+ */
+const videoStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    ensureUploadsDir();
+    cb(null, VIDEOS_DIR);
+  },
+  filename: (_req, file, cb) => {
+    const extFromMime = ALLOWED_VIDEO_MIME[String(file.mimetype || '').toLowerCase()];
+    const extFromName = path.extname(file.originalname || '').toLowerCase();
+    const safeExt = extFromMime || (VIDEO_EXT_MIME[extFromName] ? extFromName : '.mp4');
+    cb(null, `vid_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${safeExt}`);
+  },
+});
+
+const videoUploadMiddleware = multer({
+  storage: videoStorage,
+  limits: { fileSize: MAX_VIDEO_BYTES },
+  fileFilter: (_req, file, cb) => {
+    const mime = String(file.mimetype || '').toLowerCase();
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (ALLOWED_VIDEO_MIME[mime] || VIDEO_EXT_MIME[ext]) {
+      return cb(null, true);
+    }
+    return cb(new Error('صيغة الفيديو غير مدعومة. الصيغ المسموحة: MP4 أو WebM أو Ogg'));
+  },
+}).single('video');
+
+/**
+ * Multer disk storage for lecture PDF handouts (up to 50MB)
+ */
+const pdfStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    ensureUploadsDir();
+    cb(null, PDFS_DIR);
+  },
+  filename: (_req, _file, cb) => {
+    cb(null, `pdf_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.pdf`);
+  },
+});
+
+const pdfUploadMiddleware = multer({
+  storage: pdfStorage,
+  limits: { fileSize: MAX_PDF_BYTES },
+  fileFilter: (_req, file, cb) => {
+    const mime = String(file.mimetype || '').toLowerCase();
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (mime === 'application/pdf' || ext === '.pdf') {
+      return cb(null, true);
+    }
+    return cb(new Error('يرجى اختيار ملف بصيغة PDF فقط'));
+  },
+}).single('pdf');
+
+/**
+ * HTTP Range Streaming handler for smooth video seeking (206 Partial Content).
+ */
+function streamVideoWithRange(req, res) {
+  const safeName = path.basename(String(req.params.filename || ''));
+  if (!safeName || safeName !== req.params.filename) {
+    return res.status(400).json({ error: 'اسم ملف الفيديو غير صالح' });
+  }
+
+  const fullPath = path.join(VIDEOS_DIR, safeName);
+  if (!fullPath.startsWith(VIDEOS_DIR) || !fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: 'ملف الفيديو غير موجود' });
+  }
+
+  const stat = fs.statSync(fullPath);
+  const fileSize = stat.size;
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType = VIDEO_EXT_MIME[ext] || 'video/mp4';
+  const range = req.headers.range;
+
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+
+  if (range) {
+    const match = range.match(/^bytes=(\d*)-(\d*)$/);
+    if (!match) {
+      res.setHeader('Content-Range', `bytes */${fileSize}`);
+      return res.status(416).end();
+    }
+
+    const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+    // Default chunk up to 4MB when open-ended range is requested for crisp seeking
+    const defaultEnd = Math.min(start + 4 * 1024 * 1024 - 1, fileSize - 1);
+    const end = match[2] ? Math.min(Number.parseInt(match[2], 10), fileSize - 1) : defaultEnd;
+
+    if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= fileSize || start > end) {
+      res.setHeader('Content-Range', `bytes */${fileSize}`);
+      return res.status(416).end();
+    }
+
+    const chunkSize = end - start + 1;
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+      'Content-Length': chunkSize,
+      'Content-Type': contentType,
+    });
+    const stream = fs.createReadStream(fullPath, { start, end });
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+    });
+    return stream.pipe(res);
+  }
+
+  res.writeHead(200, {
+    'Content-Length': fileSize,
+    'Content-Type': contentType,
+  });
+  const stream = fs.createReadStream(fullPath);
+  stream.on('error', () => {
+    if (!res.headersSent) res.status(500).end();
+  });
+  return stream.pipe(res);
+}
 
 /**
  * Validates and saves a base64 Data URL image into uploads/ and returns the public URL path.
@@ -90,4 +230,13 @@ function ensureDemoReceipt(filename, { method, amount, sender, receiver, referen
   return `/uploads/${filename}`;
 }
 
-module.exports = { UPLOADS_DIR, saveBase64Receipt, ensureDemoReceipt };
+module.exports = {
+  UPLOADS_DIR,
+  VIDEOS_DIR,
+  PDFS_DIR,
+  videoUploadMiddleware,
+  pdfUploadMiddleware,
+  streamVideoWithRange,
+  saveBase64Receipt,
+  ensureDemoReceipt,
+};

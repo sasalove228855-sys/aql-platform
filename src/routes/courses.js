@@ -38,7 +38,16 @@ router.get('/', optionalAuth, (req, res) => {
     FROM courses c
     JOIN users u ON u.id = c.instructor_id
     WHERE ${clauses.join(' AND ')}
-    ORDER BY c.academic_year ASC, c.id ASC
+    ORDER BY
+      CASE c.academic_year
+        WHEN 'معادلة كلية الأعمال' THEN 0
+        WHEN 'الفرقة الأولى' THEN 1
+        WHEN 'الفرقة الثانية' THEN 2
+        WHEN 'الفرقة الثالثة' THEN 3
+        WHEN 'الفرقة الرابعة' THEN 4
+        ELSE 5
+      END,
+      c.id ASC
   `;
 
   const courses = db.prepare(sql).all(...params);

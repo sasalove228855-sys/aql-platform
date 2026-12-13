@@ -8,12 +8,14 @@ function seedIfEmpty(force = false) {
   const existingUsers = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
   if (existingUsers > 0 && !force) {
     ensureDefaultSettings(db);
+    ensureEquivalenceCourses(db);
     return false;
   }
 
   ensureDefaultSettings(db);
 
   if (existingUsers > 0 && force) {
+    ensureEquivalenceCourses(db);
     return false;
   }
 
@@ -633,7 +635,201 @@ function seedIfEmpty(force = false) {
   insertProgress.run(studentAhmedId, c3l2);
   insertProgress.run(studentSalmaId, c4l1);
 
+  ensureEquivalenceCourses(db);
+
   return true;
+}
+
+/**
+ * Idempotently guarantees the 4 pre-college "معادلة كلية الأعمال" courses (EQ-101..EQ-104)
+ * exist even on an already-populated production database, without creating duplicates.
+ */
+function ensureEquivalenceCourses(db = getDb()) {
+  const instructor =
+    db.prepare("SELECT id FROM users WHERE role = 'instructor' ORDER BY id ASC LIMIT 1").get() ||
+    db.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1").get();
+
+  if (!instructor) return 0;
+
+  const findByCode = db.prepare('SELECT id FROM courses WHERE code = ?');
+  const insertCourse = db.prepare(`
+    INSERT INTO courses (title, code, description, instructor_id, academic_year, department, semester, price_egp, cover_image, is_published)
+    VALUES (?, ?, ?, ?, 'معادلة كلية الأعمال', 'معادلة كلية الأعمال', 'الفصل الدراسي الأول', ?, ?, 1)
+  `);
+  const insertLesson = db.prepare(`
+    INSERT INTO lessons (course_id, title, summary, video_url, attachment_label, attachment_url, duration_minutes, order_index, is_free_preview)
+    VALUES (?, ?, ?, '', ?, '', ?, ?, ?)
+  `);
+  const insertQuiz = db.prepare(`
+    INSERT INTO quizzes (course_id, question, option_a, option_b, option_c, option_d, correct_option, explanation)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const equivalenceCourses = [
+    {
+      code: 'EQ-101',
+      title: 'اللغة الإنجليزية — معادلة كلية الأعمال',
+      description:
+        'تأهيل شامل لقواعد اللغة الإنجليزية الأكاديمية والتجارية، الفهم القرائي، الترجمة، وحل نماذج امتحانات معادلة كلية الأعمال خطوة بخطوة.',
+      price: 150,
+      cover: '/assets/course_marketing_cover.jpg',
+      lessons: [
+        {
+          title: 'تأسيس الأزمنة الأساسية وبناء الجملة الإنجليزية (Tenses & Structure)',
+          summary:
+            'مراجعة مركزة لأهم الأزمنة المتكررة في امتحانات معادلة كلية الأعمال (المضارع البسيط والمستمر والماضي والتام) مع تطبيقات اختيار من متعدد.',
+          attachment: 'ملزمة الأزمنة والقواعد الأساسية — معادلة',
+          duration: 42,
+          preview: 1,
+        },
+        {
+          title: 'المصطلحات التجارية واستراتيجيات حل قطع الفهم (Business Reading)',
+          summary:
+            'تدريب عملي على قراءة وفهم القطع الاقتصادية والإدارية واستخراج الإجابات بسرعة ودقة مع أهم مفردات امتحان المعادلة.',
+          attachment: 'بنك مفردات وقطع الفهم المحلولة',
+          duration: 46,
+          preview: 0,
+        },
+      ],
+      quiz: {
+        question: 'Choose the correct verb form: The company _____ its annual financial report every December.',
+        a: 'publish',
+        b: 'publishes',
+        c: 'publishing',
+        d: 'published yesterday',
+        correct: 'b',
+        explanation: 'الفاعل مفرد (The company) والجملة تعبر عن عادة دورية (every December) فنستخدم المضارع البسيط باضافة es.',
+      },
+    },
+    {
+      code: 'EQ-102',
+      title: 'الرياضة البحتة — معادلة كلية الأعمال',
+      description:
+        'شرح مبسط ومكثف للمحددات والمصفوفات، المتواليات العددية والهندسية، التفاضل والتكامل، والاحتمالات مع مسائل امتحانات المعادلة السابقة.',
+      price: 170,
+      cover: '/assets/course_finance_cover.jpg',
+      lessons: [
+        {
+          title: 'المحددات والمصفوفات وحل المعادلات الخطية بطريقة كرامر',
+          summary:
+            'خطوات فك محددات الدرجة الثانية والثالثة، العمليات على المصفوفات، واستخدام قاعدة كرامر في حل نظم المعادلات بسرعة بالآلة الحاسبة.',
+          attachment: 'ملزمة المحددات والمصفوفات — أمثلة محلولة',
+          duration: 50,
+          preview: 1,
+        },
+        {
+          title: 'المتواليات العددية والهندسية وقوانين النهايات والتفاضل',
+          summary:
+            'استنتاج الحد العام ومجموع المتواليات، وقواعد الاشتقاق الأساسية وتطبيقاتها المباشرة في أسئلة امتحان معادلة كلية الأعمال.',
+          attachment: 'شيت قوانين المتواليات والتفاضل',
+          duration: 52,
+          preview: 0,
+        },
+      ],
+      quiz: {
+        question: 'ما قيمة محدد المصفوفة الثنائية [[3, 2], [1, 4]]؟',
+        a: '14',
+        b: '10',
+        c: '5',
+        d: '12',
+        correct: 'b',
+        explanation: 'قيمة المحدد الثنائي = (3 × 4) − (2 × 1) = 12 − 2 = 10.',
+      },
+    },
+    {
+      code: 'EQ-103',
+      title: 'السلوك التنظيمي — معادلة كلية الأعمال',
+      description:
+        'دراسة شاملة لمحددات السلوك الإنساني داخل المنظمات، الدافعية، القيادة، فرق العمل، والثقافة التنظيمية بأسلوب تفاعلي مبسط لامتحان المعادلة.',
+      price: 150,
+      cover: '/assets/course_management_cover.jpg',
+      lessons: [
+        {
+          title: 'مفهوم السلوك التنظيمي وأهميته في إدارة المنظمات الحديثة',
+          summary:
+            'التعرف على مستويات التحليل (الفرد، الجماعة، المنظمة) والعوامل المؤثرة في الأداء الوظيفي والرضا المهني.',
+          attachment: 'ملخص الفصل الأول — السلوك التنظيمي',
+          duration: 40,
+          preview: 1,
+        },
+        {
+          title: 'نظريات الدافعية (ماسلو وهيرزبرج) وأنماط القيادة الإدارية',
+          summary:
+            'مقارنة دقيقة بين هرم ماسلو للحاجات ونظرية العاملين لهيرزبرج، والتمييز بين القيادة الديمقراطية والأوتوقراطية والتحويلية.',
+          attachment: 'خرائط ذهنية لنظريات الدافعية والقيادة',
+          duration: 44,
+          preview: 0,
+        },
+      ],
+      quiz: {
+        question: 'تُصنَّف الحاجة إلى «الأمان الوظيفي» في هرم ماسلو للحاجات ضمن:',
+        a: 'الحاجات الفسيولوجية',
+        b: 'حاجات الأمان والاستقرار',
+        c: 'حاجات التقدير والاحترام',
+        d: 'تحقيق الذات',
+        correct: 'b',
+        explanation: 'المستوى الثاني في هرم ماسلو بعد الحاجات الفسيولوجية هو حاجات الأمان والاستقرار الوظيفي والمادي.',
+      },
+    },
+    {
+      code: 'EQ-104',
+      title: 'نظم ومعلومات — معادلة كلية الأعمال',
+      description:
+        'أساسيات الحاسب الآلي ونظم المعلومات الإدارية، قواعد البيانات، الشبكات والأمن السيبراني، ودور التحول الرقمي في مؤسسات الأعمال.',
+      price: 160,
+      cover: '/assets/course_accounting_cover.jpg',
+      lessons: [
+        {
+          title: 'الفرق بين البيانات والمعلومات والمعرفة ومكونات نظام المعلومات',
+          summary:
+            'توضيح دورة معالجة البيانات (المدخلات، المعالجة، المخرجات، التغذية العكسية) وأنواع نظم المعلومات الإدارية TPS و MIS و DSS.',
+          attachment: 'ملزمة أساسيات نظم المعلومات — معادلة',
+          duration: 42,
+          preview: 1,
+        },
+        {
+          title: 'قواعد البيانات والشبكات وأساسيات أمن المعلومات في الأعمال',
+          summary:
+            'فهم الجداول والمفاتيح الأساسية، أنواع الشبكات (LAN / WAN)، ومبادئ حماية البيانات والتجارة الإلكترونية.',
+          attachment: 'بنك أسئلة نظم ومعلومات (MCQ)',
+          duration: 46,
+          preview: 0,
+        },
+      ],
+      quiz: {
+        question: 'البيانات التي تمت معالجتها وتنظيمها لتصبح ذات معنى مفيد لمتخذ القرار تُسمى:',
+        a: 'مدخلات خام',
+        b: 'معلومات (Information)',
+        c: 'أجهزة مادية (Hardware)',
+        d: 'بروتوكولات شبكة',
+        correct: 'b',
+        explanation: 'المعلومات هي ناتج معالجة البيانات الخام وتحويلها إلى صورة منظمة تساعد في اتخاذ القرار.',
+      },
+    },
+  ];
+
+  let added = 0;
+  for (const item of equivalenceCourses) {
+    if (findByCode.get(item.code)) continue;
+    const courseId = insertCourse.run(
+      item.title,
+      item.code,
+      item.description,
+      instructor.id,
+      item.price,
+      item.cover
+    ).lastInsertRowid;
+
+    item.lessons.forEach((l, idx) => {
+      insertLesson.run(courseId, l.title, l.summary, l.attachment, l.duration, idx + 1, l.preview);
+    });
+
+    const q = item.quiz;
+    insertQuiz.run(courseId, q.question, q.a, q.b, q.c, q.d, q.correct, q.explanation);
+    added += 1;
+  }
+
+  return added;
 }
 
 function ensureDefaultSettings(db) {
@@ -674,7 +870,7 @@ function ensureDefaultSettings(db) {
 
 if (require.main === module) {
   const seeded = seedIfEmpty(false);
-  console.log(seeded ? 'Aql Platform database seeded successfully.' : 'Database already contains data.');
+  console.log(seeded ? 'Aql Platform database seeded successfully.' : 'Database already contains data (equivalence courses verified).');
 }
 
-module.exports = { seedIfEmpty };
+module.exports = { seedIfEmpty, ensureEquivalenceCourses };
