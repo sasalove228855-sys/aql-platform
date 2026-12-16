@@ -4,7 +4,79 @@ const { optionalAuth, requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
-// Public course catalog with Faculty of Business filters
+function loadActiveBundles(db, user) {
+  const bundleRows = db
+    .prepare('SELECT * FROM bundles WHERE is_active = 1 ORDER BY id ASC')
+    .all();
+  if (!bundleRows.length) return [];
+
+  let enrolledSet = new Set();
+  const bundlePayMap = new Map();
+
+  if (user) {
+    const enrollRows = db
+      .prepare('SELECT course_id FROM enrollments WHERE student_id = ?')
+      .all(user.id);
+    enrolledSet = new Set(enrollRows.map((r) => r.course_id));
+
+    const payRows = db
+      .prepare(
+        'SELECT bundle_id, status, method, id, reference_code, admin_note FROM payments WHERE student_id = ? AND bundle_id IS NOT NULL ORDER BY id DESC'
+      )
+      .all(user.id);
+    for (const p of payRows) {
+      if (!bundlePayMap.has(p.bundle_id)) {
+        bundlePayMap.set(p.bundle_id, p);
+      }
+    }
+  }
+
+  const coursesStmt = db.prepare(`
+    SELECT c.id, c.title, c.code, c.academic_year, c.department, c.price_egp, c.instructor_id
+    FROM bundle_courses bc
+    JOIN courses c ON c.id = bc.course_id
+    WHERE bc.bundle_id = ? AND c.is_published = 1
+    ORDER BY c.id ASC
+  `);
+
+  const result = [];
+  for (const b of bundleRows) {
+    const bCourses = coursesStmt.all(b.id);
+    if (!bCourses.length) continue;
+
+    const computedSum = bCourses.reduce((acc, c) => acc + (Number(c.price_egp) || 0), 0);
+    const origPrice = Math.max(Number(b.original_price) || 0, computedSum, Number(b.price) || 0);
+    const discPrice = Math.max(0, Number(b.price) || 0);
+    const savingsEgp = Math.max(0, origPrice - discPrice);
+    const savingsPercent = origPrice > 0 ? Math.round((savingsEgp / origPrice) * 100) : 0;
+
+    let enrolledCount = 0;
+    for (const c of bCourses) {
+      const hasCourse =
+        enrolledSet.has(c.id) ||
+        Boolean(user && (user.role === 'admin' || user.id === c.instructor_id));
+      if (hasCourse) enrolledCount += 1;
+    }
+
+    result.push({
+      ...b,
+      is_active: Boolean(b.is_active),
+      original_price: origPrice,
+      price: discPrice,
+      savings_egp: savingsEgp,
+      savings_percent: savingsPercent,
+      courses: bCourses,
+      courses_count: bCourses.length,
+      enrolled_courses_count: enrolledCount,
+      is_enrolled: enrolledCount === bCourses.length,
+      latest_payment: bundlePayMap.get(b.id) || null,
+    });
+  }
+
+  return result;
+}
+
+// Public course catalog with Faculty of Business filters + active bundles
 router.get('/', optionalAuth, (req, res) => {
   const { year, department, q } = req.query;
   const db = getDb();
@@ -54,14 +126,14 @@ router.get('/', optionalAuth, (req, res) => {
   const courses = db.prepare(sql).all(...params);
 
   let enrolledSet = new Set();
-  let pendingMap = new Map();
+  const pendingMap = new Map();
 
   if (req.user) {
     const enrollRows = db.prepare('SELECT course_id FROM enrollments WHERE student_id = ?').all(req.user.id);
     enrolledSet = new Set(enrollRows.map((r) => r.course_id));
 
     const payRows = db
-      .prepare("SELECT course_id, status, method, id FROM payments WHERE student_id = ? ORDER BY id DESC")
+      .prepare('SELECT course_id, status, method, id FROM payments WHERE student_id = ? AND bundle_id IS NULL ORDER BY id DESC')
       .all(req.user.id);
     for (const p of payRows) {
       if (!pendingMap.has(p.course_id)) {
@@ -81,41 +153,95 @@ router.get('/', optionalAuth, (req, res) => {
     };
   });
 
+  const bundles = loadActiveBundles(db, req.user);
+
   // Aggregate platform stats for public hero
   const stats = {
     coursesCount: db.prepare('SELECT COUNT(*) AS c FROM courses WHERE is_published = 1').get().c,
+    bundlesCount: bundles.length,
     studentsCount: db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'student'").get().c,
     instructorsCount: db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'instructor'").get().c,
     lessonsCount: db.prepare('SELECT COUNT(*) AS c FROM lessons').get().c,
   };
 
-  res.json({ courses: enriched, stats, settings: getSettingsMap(db) });
+  res.json({ courses: enriched, bundles, stats, settings: getSettingsMap(db) });
 });
 
-// Student's enrolled courses with completion progress
+// Active bundles standalone endpoint
+router.get('/bundles', optionalAuth, (req, res) => {
+  const db = getDb();
+  res.json({ bundles: loadActiveBundles(db, req.user) });
+});
+
+// Student's enrolled courses with completion progress (also includes owned/all courses for instructor/admin preview)
 router.get('/student/enrolled', requireAuth, (req, res) => {
   const db = getDb();
-  const rows = db
-    .prepare(`
-      SELECT
-        c.*,
-        e.enrolled_at,
-        u.full_name AS instructor_name,
-        (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lessons_count,
-        (SELECT COUNT(*) FROM lesson_progress lp
-          JOIN lessons l ON l.id = lp.lesson_id
-          WHERE lp.student_id = ? AND l.course_id = c.id) AS completed_lessons,
-        (SELECT COUNT(*) FROM quizzes qz WHERE qz.course_id = c.id) AS quizzes_count,
-        (SELECT score || '/' || total_questions FROM quiz_attempts qa
-          WHERE qa.student_id = ? AND qa.course_id = c.id
-          ORDER BY qa.id DESC LIMIT 1) AS last_quiz_score
-      FROM enrollments e
-      JOIN courses c ON c.id = e.course_id
-      JOIN users u ON u.id = c.instructor_id
-      WHERE e.student_id = ?
-      ORDER BY e.enrolled_at DESC
-    `)
-    .all(req.user.id, req.user.id, req.user.id);
+  let rows;
+  if (req.user.role === 'admin') {
+    rows = db
+      .prepare(`
+        SELECT
+          c.*,
+          c.created_at AS enrolled_at,
+          u.full_name AS instructor_name,
+          (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lessons_count,
+          (SELECT COUNT(*) FROM lesson_progress lp
+            JOIN lessons l ON l.id = lp.lesson_id
+            WHERE lp.student_id = ? AND l.course_id = c.id) AS completed_lessons,
+          (SELECT COUNT(*) FROM quizzes qz WHERE qz.course_id = c.id) AS quizzes_count,
+          (SELECT score || '/' || total_questions FROM quiz_attempts qa
+            WHERE qa.student_id = ? AND qa.course_id = c.id
+            ORDER BY qa.id DESC LIMIT 1) AS last_quiz_score
+        FROM courses c
+        JOIN users u ON u.id = c.instructor_id
+        ORDER BY c.id DESC
+      `)
+      .all(req.user.id, req.user.id);
+  } else if (req.user.role === 'instructor') {
+    rows = db
+      .prepare(`
+        SELECT
+          c.*,
+          COALESCE(e.enrolled_at, c.created_at) AS enrolled_at,
+          u.full_name AS instructor_name,
+          (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lessons_count,
+          (SELECT COUNT(*) FROM lesson_progress lp
+            JOIN lessons l ON l.id = lp.lesson_id
+            WHERE lp.student_id = ? AND l.course_id = c.id) AS completed_lessons,
+          (SELECT COUNT(*) FROM quizzes qz WHERE qz.course_id = c.id) AS quizzes_count,
+          (SELECT score || '/' || total_questions FROM quiz_attempts qa
+            WHERE qa.student_id = ? AND qa.course_id = c.id
+            ORDER BY qa.id DESC LIMIT 1) AS last_quiz_score
+        FROM courses c
+        JOIN users u ON u.id = c.instructor_id
+        LEFT JOIN enrollments e ON e.course_id = c.id AND e.student_id = ?
+        WHERE c.instructor_id = ? OR e.id IS NOT NULL
+        ORDER BY c.id DESC
+      `)
+      .all(req.user.id, req.user.id, req.user.id, req.user.id);
+  } else {
+    rows = db
+      .prepare(`
+        SELECT
+          c.*,
+          e.enrolled_at,
+          u.full_name AS instructor_name,
+          (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lessons_count,
+          (SELECT COUNT(*) FROM lesson_progress lp
+            JOIN lessons l ON l.id = lp.lesson_id
+            WHERE lp.student_id = ? AND l.course_id = c.id) AS completed_lessons,
+          (SELECT COUNT(*) FROM quizzes qz WHERE qz.course_id = c.id) AS quizzes_count,
+          (SELECT score || '/' || total_questions FROM quiz_attempts qa
+            WHERE qa.student_id = ? AND qa.course_id = c.id
+            ORDER BY qa.id DESC LIMIT 1) AS last_quiz_score
+        FROM enrollments e
+        JOIN courses c ON c.id = e.course_id
+        JOIN users u ON u.id = c.instructor_id
+        WHERE e.student_id = ?
+        ORDER BY e.enrolled_at DESC
+      `)
+      .all(req.user.id, req.user.id, req.user.id);
+  }
 
   const courses = rows.map((r) => ({
     ...r,

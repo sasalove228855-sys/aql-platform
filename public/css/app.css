@@ -1280,6 +1280,222 @@
   }
 }
 
+/* Course Bundles & Featured Offers */
+.bundles-section-wrap {
+  margin-top: 44px;
+  padding-top: 36px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.bundles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 22px;
+}
+
+.bundle-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--brand-gold-border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: var(--shadow-sm);
+  position: relative;
+  overflow: hidden;
+  transition: transform var(--transition-base), box-shadow var(--transition-base);
+}
+
+.bundle-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--brand-emerald) 0%, var(--brand-gold) 100%);
+}
+
+.bundle-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
+}
+
+.bundle-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.savings-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 11px;
+  border-radius: var(--radius-full);
+  background: var(--status-success-bg);
+  color: var(--status-success);
+  border: 1px solid var(--status-success-border);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.bundle-title {
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1.38;
+  color: var(--ink-primary);
+}
+
+.bundle-desc {
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+  line-height: 1.68;
+}
+
+.bundle-courses-list {
+  list-style: none;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  gap: 7px;
+}
+
+.bundle-courses-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.85rem;
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.bundle-footer {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.bundle-price-block {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.price-old {
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+  text-decoration: line-through;
+  font-weight: 600;
+}
+
+.price-new {
+  font-family: var(--font-display);
+  font-size: 1.38rem;
+  font-weight: 800;
+  color: var(--brand-emerald);
+}
+
+/* 3-Method Checkout & Fast Activation Code */
+.payment-methods-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.pay-method-card.is-code.is-selected {
+  border-color: var(--brand-emerald);
+  background: var(--brand-emerald-soft);
+}
+
+.quick-redeem-card {
+  background: linear-gradient(135deg, #f3f7f5 0%, #fbf7ec 100%);
+  border: 1px solid var(--brand-emerald-border);
+  border-radius: var(--radius-md);
+  padding: 18px 22px;
+  margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-xs);
+}
+
+.quick-redeem-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 260px;
+}
+
+.code-input {
+  max-width: 240px;
+  font-family: var(--font-mono);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+  direction: ltr;
+}
+
+/* Admin Multi-Course Selector in Bundle Modal */
+.course-check-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+}
+
+.course-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+  font-size: 0.84rem;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.course-check-item:hover {
+  border-color: var(--brand-emerald);
+}
+
+@media (max-width: 760px) {
+  .payment-methods-grid--3,
+  .course-check-grid {
+    grid-template-columns: 1fr;
+  }
+  .quick-redeem-form {
+    justify-content: stretch;
+  }
+  .code-input {
+    max-width: none;
+  }
+}
+
 /* Footer */
 .site-footer {
   margin-top: auto;

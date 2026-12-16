@@ -116,17 +116,18 @@ export function openReceiptLightbox(receiptUrl, metaTitle = 'معاينة إيص
 }
 
 export async function copyToClipboard(text, label = 'تم النسخ') {
+  const preview = text.includes('\n') || text.length > 36 ? label : `${label}: ${text}`;
   try {
     await navigator.clipboard.writeText(text);
-    showToast(`${label}: ${text}`, 'success');
+    showToast(preview, 'success');
   } catch {
-    const temp = document.createElement('input');
+    const temp = document.createElement('textarea');
     temp.value = text;
     document.body.appendChild(temp);
     temp.select();
     document.execCommand('copy');
     temp.remove();
-    showToast(`${label}: ${text}`, 'success');
+    showToast(preview, 'success');
   }
 }
 

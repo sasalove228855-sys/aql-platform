@@ -1,6 +1,51 @@
-import { apiRequest, uploadFileWithProgress } from '../api.js?v=2';
-import { ACADEMIC_YEARS, DEPARTMENTS, SEMESTERS, COVER_OPTIONS, state } from '../state.js?v=2';
-import { esc, formatEGP, formatDate, openModal, renderLoading, showToast } from '../ui.js?v=2';
+import { apiRequest, uploadFileWithProgress } from '../api.js?v=3';
+import { ACADEMIC_YEARS, DEPARTMENTS, SEMESTERS, COVER_OPTIONS, state } from '../state.js?v=3';
+import { esc, formatEGP, formatDate, openModal, renderLoading, showToast } from '../ui.js?v=3';
+
+function resolveInstructorMedia(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!url) return { type: 'none', src: '' };
+  if (url.startsWith('/uploads/videos/') || /\.(mp4|webm|ogg)(\?.*)?$/i.test(url)) {
+    return { type: 'video', src: url };
+  }
+  const bunnyMatch = url.match(
+    /(?:iframe\.mediadelivery\.net|video\.bunnycdn\.com)\/(?:play|embed)\/([^/?#]+)\/([^/?#]+)/i
+  );
+  if (bunnyMatch) {
+    return {
+      type: 'iframe',
+      src: `https://iframe.mediadelivery.net/embed/${bunnyMatch[1]}/${bunnyMatch[2]}?autoplay=false&preload=true&responsive=true`,
+    };
+  }
+  const vimeoPlayer = url.match(/player\.vimeo\.com\/video\/(\d+)(?:\?([^#]+))?/i);
+  if (vimeoPlayer) {
+    const qs = vimeoPlayer[2]
+      ? `${vimeoPlayer[2]}&dnt=1&title=0&byline=0&portrait=0`
+      : 'dnt=1&title=0&byline=0&portrait=0';
+    return { type: 'iframe', src: `https://player.vimeo.com/video/${vimeoPlayer[1]}?${qs}` };
+  }
+  const vimeoStd = url.match(/vimeo\.com\/(?:manage\/videos\/)?(\d+)(?:\/([a-zA-Z0-9]+))?/i);
+  if (vimeoStd) {
+    const hashParam = vimeoStd[2] ? `h=${vimeoStd[2]}&` : '';
+    return {
+      type: 'iframe',
+      src: `https://player.vimeo.com/video/${vimeoStd[1]}?${hashParam}dnt=1&title=0&byline=0&portrait=0`,
+    };
+  }
+  const ytMatch = url.match(
+    /(?:youtube(?:-nocookie)?\.com\/(?:embed\/|watch\?v=|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i
+  );
+  if (ytMatch) {
+    return {
+      type: 'iframe',
+      src: `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?rel=0&modestbranding=1`,
+    };
+  }
+  if (url.includes('cloudflarestream.com')) {
+    return { type: 'iframe', src: url };
+  }
+  return { type: 'none', src: '' };
+}
 
 export async function renderInstructorView(container) {
   if (!state.user || !['instructor', 'admin'].includes(state.user.role)) {
@@ -329,25 +374,39 @@ export async function renderInstructorView(container) {
                     ? '<p class="field-hint">لم تُضف محاضرات بعد.</p>'
                     : `<div class="lesson-list">
                         ${lessons
-                          .map(
-                            (l) => `
-                            <div class="lesson-item" style="cursor:default;">
-                              <div>
-                                <strong style="display:block;font-size:0.9rem;">${l.order_index}. ${esc(l.title)}</strong>
-                                <small style="color:var(--ink-muted);">
-                                  ${l.duration_minutes} دقيقة
-                                  ${l.is_free_preview ? '• معاينة مجانية' : ''}
-                                  ${l.video_url ? '• فيديو' : ''}
-                                  ${l.attachment_url && (l.attachment_url.startsWith('/uploads/pdfs/') || /\.pdf$/i.test(l.attachment_url)) ? '• PDF' : ''}
-                                </small>
+                          .map((l) => {
+                            const vUrl = String(l.video_url || '').trim();
+                            const isUploadedMp4 = vUrl.startsWith('/uploads/videos/');
+                            const hasPdf =
+                              l.attachment_url &&
+                              (l.attachment_url.startsWith('/uploads/pdfs/') ||
+                                /\.pdf(\?.*)?$/i.test(l.attachment_url) ||
+                                /^https?:\/\//i.test(l.attachment_url));
+                            return `
+                              <div class="lesson-item" style="cursor:default;align-items:center;">
+                                <div>
+                                  <strong style="display:block;font-size:0.9rem;">${l.order_index}. ${esc(l.title)}</strong>
+                                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                                    <small style="color:var(--ink-muted);">${l.duration_minutes} دقيقة</small>
+                                    ${l.is_free_preview ? '<span class="badge badge--gold">معاينة مجانية</span>' : ''}
+                                    ${
+                                      isUploadedMp4
+                                        ? '<span class="badge badge--emerald">🎬 فيديو MP4</span>'
+                                        : vUrl
+                                        ? '<span class="badge badge--neutral">▶ فيديو خارجي</span>'
+                                        : ''
+                                    }
+                                    ${hasPdf ? '<span class="badge badge--success">📄 PDF</span>' : ''}
+                                  </div>
+                                </div>
+                                <div class="actions-row" style="flex-wrap:wrap;">
+                                  <button type="button" class="btn btn--primary btn--sm" data-preview-lesson="${l.id}">معاينة / تشغيل</button>
+                                  <button type="button" class="btn btn--secondary btn--sm" data-edit-lesson="${l.id}">تعديل</button>
+                                  <button type="button" class="btn btn--danger btn--sm" data-del-lesson="${l.id}">حذف</button>
+                                </div>
                               </div>
-                              <div class="actions-row">
-                                <button type="button" class="btn btn--secondary btn--sm" data-edit-lesson="${l.id}">تعديل</button>
-                                <button type="button" class="btn btn--danger btn--sm" data-del-lesson="${l.id}">حذف</button>
-                              </div>
-                            </div>
-                          `
-                          )
+                            `;
+                          })
                           .join('')}
                       </div>`
                 }
@@ -966,6 +1025,77 @@ export async function renderInstructorView(container) {
         },
       });
     };
+
+    const openPreviewLessonModal = (lesson) => {
+      const media = resolveInstructorMedia(lesson.video_url);
+      const attachUrl = String(lesson.attachment_url || '').trim();
+      const hasPdf =
+        attachUrl.startsWith('/uploads/pdfs/') ||
+        /\.pdf(\?.*)?$/i.test(attachUrl) ||
+        /^https?:\/\//i.test(attachUrl);
+
+      openModal({
+        title: `معاينة المحاضرة ${lesson.order_index} — ${lesson.title}`,
+        large: true,
+        contentHtml: `
+          <div class="video-shell" style="border-radius:12px;overflow:hidden;margin-bottom:16px;" oncontextmenu="return false;">
+            ${
+              media.type === 'video'
+                ? `<video src="${esc(media.src)}" controls controlsList="nodownload" preload="metadata" playsinline style="width:100%;max-height:440px;background:#000;"></video>`
+                : media.type === 'iframe'
+                ? `<iframe src="${esc(media.src)}" title="${esc(lesson.title)}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
+                : `
+                  <div class="lecture-board">
+                    <div>
+                      <span class="lecture-board-tag">المحاضرة ${lesson.order_index} • ${lesson.duration_minutes} دقيقة</span>
+                      <h3>${esc(lesson.title)}</h3>
+                      <p>${esc(lesson.summary || 'لم يُرفع فيديو لهذه المحاضرة بعد — يظهر هنا ملخص المحاضرة.')}</p>
+                    </div>
+                  </div>
+                `
+            }
+          </div>
+
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:12px;">
+            <div>
+              <h4 style="font-size:1.12rem;margin-bottom:4px;">${esc(lesson.title)}</h4>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="badge badge--neutral">المدة: ${lesson.duration_minutes} دقيقة</span>
+                ${lesson.is_free_preview ? '<span class="badge badge--gold">متاحة كمعاينة مجانية</span>' : '<span class="badge badge--emerald">للمشتركين</span>'}
+              </div>
+            </div>
+            <div class="actions-row">
+              ${
+                hasPdf
+                  ? `<a href="${esc(attachUrl)}" target="_blank" rel="noopener" class="btn btn--primary btn--sm">فتح ملف PDF (${esc(lesson.attachment_label || 'الملزمة')})</a>`
+                  : ''
+              }
+              <button type="button" class="btn btn--secondary btn--sm" id="preview-edit-shortcut">تعديل المحاضرة</button>
+            </div>
+          </div>
+
+          <div style="padding:14px 16px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border-subtle);line-height:1.75;color:var(--ink-secondary);font-size:0.9rem;">
+            <strong style="display:block;color:var(--ink-primary);margin-bottom:4px;">ملخص المحاضرة:</strong>
+            ${esc(lesson.summary || '—')}
+          </div>
+        `,
+        onMount(body, close) {
+          body.querySelector('#preview-edit-shortcut')?.addEventListener('click', () => {
+            close();
+            openEditLessonModal(lesson);
+          });
+        },
+      });
+    };
+
+    container.querySelectorAll('[data-preview-lesson]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = (managedData?.lessons || []).find(
+          (l) => l.id === Number(btn.dataset.previewLesson)
+        );
+        if (target) openPreviewLessonModal(target);
+      });
+    });
 
     container.querySelectorAll('[data-edit-lesson]').forEach((btn) => {
       btn.addEventListener('click', () => {

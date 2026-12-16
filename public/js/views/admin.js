@@ -1,5 +1,5 @@
-import { apiRequest } from '../api.js?v=2';
-import { ACADEMIC_YEARS, DEPARTMENTS, state } from '../state.js?v=2';
+import { apiRequest } from '../api.js?v=3';
+import { ACADEMIC_YEARS, DEPARTMENTS, state } from '../state.js?v=3';
 import {
   esc,
   formatEGP,
@@ -11,7 +11,8 @@ import {
   openReceiptLightbox,
   renderLoading,
   showToast,
-} from '../ui.js?v=2';
+  copyToClipboard,
+} from '../ui.js?v=3';
 
 const SECURITY_EVENT_LABELS = {
   login_success: ['دخول ناجح', 'badge--success'],
@@ -24,6 +25,11 @@ const SECURITY_EVENT_LABELS = {
   password_changed: ['تغيير كلمة المرور', 'badge--emerald'],
   payment_approved: ['اعتماد دفع', 'badge--success'],
   payment_rejected: ['رفض دفع', 'badge--warn'],
+  bundle_created: ['إنشاء باقة مخفّضة', 'badge--gold'],
+  bundle_deleted: ['حذف باقة', 'badge--warn'],
+  codes_generated: ['توليد أكواد تفعيل', 'badge--emerald'],
+  code_cancelled: ['إلغاء كود تفعيل', 'badge--warn'],
+  code_redeemed: ['تفعيل بكود سريع', 'badge--success'],
   register_success: ['تسجيل طالب جديد', 'badge--neutral'],
   user_created: ['إنشاء حساب', 'badge--neutral'],
   user_suspended: ['إيقاف حساب', 'badge--danger'],
@@ -39,14 +45,19 @@ export async function renderAdminView(container, onSettingsChanged) {
     return;
   }
 
-  let activeTab = 'payments'; // 'payments' | 'users' | 'courses' | 'notifications' | 'security' | 'settings'
+  let activeTab = 'payments'; // 'payments' | 'bundles' | 'codes' | 'users' | 'courses' | 'notifications' | 'security' | 'settings'
   let payStatusFilter = 'all';
   let payMethodFilter = 'all';
   let userRoleFilter = 'all';
+  let codeStatusFilter = 'all';
+  let codeSearchQuery = '';
 
   let stats = {};
   let settings = {};
   let payments = [];
+  let bundles = [];
+  let activationCodes = [];
+  let codesSummary = { totalCount: 0, unusedCount: 0, usedCount: 0, cancelledCount: 0 };
   let users = [];
   let courses = [];
   let securityLogs = [];
@@ -65,19 +76,29 @@ export async function renderAdminView(container, onSettingsChanged) {
     const userParams = new URLSearchParams();
     if (userRoleFilter !== 'all') userParams.set('role', userRoleFilter);
 
-    const [dashRes, payRes, usersRes, coursesRes, secRes, notifRes] = await Promise.all([
-      apiRequest('/api/admin/dashboard'),
-      apiRequest(`/api/admin/payments?${payParams.toString()}`),
-      apiRequest(`/api/admin/users?${userParams.toString()}`),
-      apiRequest('/api/admin/courses'),
-      apiRequest('/api/admin/security-logs'),
-      apiRequest('/api/admin/notifications'),
-    ]);
+    const codeParams = new URLSearchParams();
+    if (codeStatusFilter !== 'all') codeParams.set('status', codeStatusFilter);
+    if (codeSearchQuery.trim()) codeParams.set('q', codeSearchQuery.trim());
+
+    const [dashRes, payRes, bundlesRes, codesRes, usersRes, coursesRes, secRes, notifRes] =
+      await Promise.all([
+        apiRequest('/api/admin/dashboard'),
+        apiRequest(`/api/admin/payments?${payParams.toString()}`),
+        apiRequest('/api/admin/bundles'),
+        apiRequest(`/api/admin/activation-codes?${codeParams.toString()}`),
+        apiRequest(`/api/admin/users?${userParams.toString()}`),
+        apiRequest('/api/admin/courses'),
+        apiRequest('/api/admin/security-logs'),
+        apiRequest('/api/admin/notifications'),
+      ]);
 
     stats = dashRes.stats || {};
     settings = dashRes.settings || {};
     state.settings = settings;
     payments = payRes.payments || [];
+    bundles = bundlesRes.bundles || [];
+    activationCodes = codesRes.codes || [];
+    codesSummary = codesRes.summary || { totalCount: 0, unusedCount: 0, usedCount: 0, cancelledCount: 0 };
     users = usersRes.users || [];
     courses = coursesRes.courses || [];
     securityLogs = secRes.logs || [];
@@ -208,15 +229,170 @@ export async function renderAdminView(container, onSettingsChanged) {
     });
   };
 
+  const openBundleModal = (existing = null) => {
+    const isEdit = Boolean(existing);
+    const selectedSet = new Set(existing?.course_ids || []);
+
+    openModal({
+      title: isEdit ? `تعديل الباقة — ${existing.title}` : 'إنشاء باقة مقررات مخفّضة جديدة',
+      large: true,
+      contentHtml: `
+        <form id="bundle-crud-form" class="form-grid">
+          <div class="form-grid form-grid--2">
+            <div class="field">
+              <label for="b-title">اسم الباقة أو العرض</label>
+              <input class="input" id="b-title" name="title" required value="${esc(existing?.title || '')}" placeholder="مثال: باقة معادلة كلية الأعمال الكاملة (4 مواد)" />
+            </div>
+            <div class="field">
+              <label for="b-cat">القسم / الفرقة المستهدفة</label>
+              <select class="select" id="b-cat" name="category">
+                ${ACADEMIC_YEARS.map(
+                  (y) =>
+                    `<option value="${esc(y)}" ${existing?.category === y ? 'selected' : ''}>${esc(y)}</option>`
+                ).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="b-desc">وصف الباقة ومميزاتها</label>
+            <textarea class="textarea" id="b-desc" name="description" style="min-height:70px;" placeholder="اشرح ما يحصل عليه الطالب عند الاشتراك في هذه الباقة...">${esc(existing?.description || '')}</textarea>
+          </div>
+
+          <div class="field">
+            <label>اختر المقررات المشمولة داخل الباقة (مقرر واحد أو أكثر)</label>
+            <div class="course-check-grid" id="b-courses-grid">
+              ${courses
+                .map(
+                  (c) => `
+                  <label class="course-check-item">
+                    <input
+                      type="checkbox"
+                      name="course_ids"
+                      value="${c.id}"
+                      data-cprice="${Number(c.price_egp) || 0}"
+                      ${selectedSet.has(c.id) ? 'checked' : ''}
+                      style="margin-top:3px;"
+                    />
+                    <div>
+                      <strong style="display:block;">${esc(c.title)}</strong>
+                      <small style="color:var(--ink-muted);">${esc(c.academic_year)} • <span class="mono">${esc(c.code)}</span> • ${formatEGP(c.price_egp)}</small>
+                    </div>
+                  </label>
+                `
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="form-grid form-grid--2">
+            <div class="field">
+              <label for="b-orig">السعر الأصلي قبل الخصم (ج.م)</label>
+              <input class="input num" id="b-orig" name="original_price" type="number" min="0" required value="${esc(existing?.original_price ?? 0)}" />
+              <span class="field-hint" id="b-sum-hint">يُحسب تلقائياً من مجموع أسعار المقررات المختارة</span>
+            </div>
+            <div class="field">
+              <label for="b-price">سعر الباقة المخفّض للطالب (ج.م)</label>
+              <input class="input num" id="b-price" name="price" type="number" min="0" required value="${esc(existing?.price ?? 0)}" />
+              <span class="field-hint" id="b-savings-hint" style="color:var(--status-success);font-weight:700;"></span>
+            </div>
+          </div>
+
+          <label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;">
+            <input type="checkbox" name="is_active" ${!isEdit || existing?.is_active ? 'checked' : ''} />
+            تفعيل وإظهار الباقة للطلاب في واجهة المنصة
+          </label>
+
+          <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px;">
+            <button type="button" class="btn btn--secondary" id="b-cancel">إلغاء</button>
+            <button type="submit" class="btn btn--primary" id="b-save-btn">${isEdit ? 'حفظ تعديلات الباقة' : 'إنشاء ونشر الباقة'}</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        body.querySelector('#b-cancel')?.addEventListener('click', close);
+        const origInput = body.querySelector('#b-orig');
+        const priceInput = body.querySelector('#b-price');
+        const savingsHint = body.querySelector('#b-savings-hint');
+        const sumHint = body.querySelector('#b-sum-hint');
+        const checkboxes = [...body.querySelectorAll('input[name="course_ids"]')];
+
+        const updatePricingPreview = (autoFillOrig = false) => {
+          const checked = checkboxes.filter((cb) => cb.checked);
+          const sum = checked.reduce((acc, cb) => acc + (Number(cb.dataset.cprice) || 0), 0);
+          sumHint.textContent = `مجموع أسعار الـ ${checked.length} مقررات المختارة: ${formatEGP(sum)}`;
+          if (autoFillOrig) {
+            origInput.value = sum;
+            if (!isEdit && (!Number(priceInput.value) || Number(priceInput.value) >= sum)) {
+              priceInput.value = Math.round(sum * 0.75);
+            }
+          }
+          const orig = Number(origInput.value) || 0;
+          const disc = Number(priceInput.value) || 0;
+          if (orig > disc && orig > 0) {
+            const pct = Math.round(((orig - disc) / orig) * 100);
+            savingsHint.textContent = `نسبة توفير الطالب: ${pct}% (خصم ${formatEGP(orig - disc)})`;
+          } else {
+            savingsHint.textContent = '';
+          }
+        };
+
+        checkboxes.forEach((cb) => cb.addEventListener('change', () => updatePricingPreview(true)));
+        origInput.addEventListener('input', () => updatePricingPreview(false));
+        priceInput.addEventListener('input', () => updatePricingPreview(false));
+        updatePricingPreview(false);
+
+        body.querySelector('#bundle-crud-form')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const selectedIds = checkboxes.filter((cb) => cb.checked).map((cb) => Number(cb.value));
+          if (!selectedIds.length) {
+            showToast('يرجى اختيار مقرر واحد على الأقل داخل الباقة', 'error');
+            return;
+          }
+          const fd = new FormData(form);
+          const payload = {
+            title: fd.get('title'),
+            category: fd.get('category'),
+            description: fd.get('description'),
+            original_price: Number(fd.get('original_price')) || 0,
+            price: Number(fd.get('price')) || 0,
+            is_active: form.querySelector('[name="is_active"]').checked,
+            course_ids: selectedIds,
+          };
+
+          const saveBtn = body.querySelector('#b-save-btn');
+          saveBtn.disabled = true;
+          try {
+            const res = await apiRequest(
+              isEdit ? `/api/admin/bundles/${existing.id}` : '/api/admin/bundles',
+              {
+                method: isEdit ? 'PUT' : 'POST',
+                body: payload,
+              }
+            );
+            showToast(res.message, 'success');
+            close();
+            await loadAll();
+            draw();
+          } catch (err) {
+            showToast(err.message, 'error');
+            saveBtn.disabled = false;
+          }
+        });
+      },
+    });
+  };
+
   const draw = () => {
     container.innerHTML = `
       <section class="portal-header">
         <div class="container portal-header-inner">
           <div>
             <span class="badge badge--gold" style="margin-bottom:8px;">لوحة مدير النظام — أدمن منصة عقل</span>
-            <h1 style="font-size:1.65rem;">الإدارة المالية والأكاديمية والأمان</h1>
+            <h1 style="font-size:1.65rem;">الإدارة المالية والباقات وأكواد التفعيل</h1>
             <p style="color:var(--ink-secondary);font-size:0.92rem;margin-top:4px;">
-              اعتماد إيصالات فودافون كاش وإنستا باي، مراقبة الأجهزة والجلسات، وإدارة المحاضرين والمقررات.
+              اعتماد إيصالات فودافون كاش وإنستا باي، إدارة الباقات المخفّضة وأكواد التفعيل السريعة، ومراقبة الأجهزة.
             </p>
           </div>
           <div class="actions-row">
@@ -253,20 +429,26 @@ export async function renderAdminView(container, onSettingsChanged) {
             <div class="kpi-sub">مقبول: ${stats.approvedPayments || 0} • مرفوض: ${stats.rejectedPayments || 0}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">المجتمع الأكاديمي</div>
-            <div class="kpi-value">${(stats.studentsCount || 0) + (stats.instructorsCount || 0)}</div>
-            <div class="kpi-sub">${stats.studentsCount || 0} طالب • ${stats.instructorsCount || 0} محاضر</div>
+            <div class="kpi-label">الباقات وأكواد التفعيل</div>
+            <div class="kpi-value">${bundles.length} باقات</div>
+            <div class="kpi-sub">${codesSummary.unusedCount || 0} كود متاح • ${codesSummary.usedCount || 0} كود مستخدم</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">حماية الأجهزة والمحتوى</div>
-            <div class="kpi-value">${securitySummary.boundDevices || 0}</div>
-            <div class="kpi-sub">جهاز مرتبط • ${securitySummary.blockedAttempts || 0} محاولة مشاركة مرفوضة</div>
+            <div class="kpi-label">المجتمع وحماية الأجهزة</div>
+            <div class="kpi-value">${(stats.studentsCount || 0) + (stats.instructorsCount || 0)}</div>
+            <div class="kpi-sub">${stats.studentsCount || 0} طالب • ${securitySummary.boundDevices || 0} جهاز مرتبط</div>
           </div>
         </div>
 
         <div class="tabs">
           <button type="button" class="tab-btn ${activeTab === 'payments' ? 'is-active' : ''}" data-atab="payments">
-            مدفوعات فودافون كاش وإنستا باي <span class="tab-count">${stats.pendingPayments || 0} معلق</span>
+            المدفوعات والإيصالات <span class="tab-count">${stats.pendingPayments || 0} معلق</span>
+          </button>
+          <button type="button" class="tab-btn ${activeTab === 'bundles' ? 'is-active' : ''}" data-atab="bundles">
+            الباقات والعروض <span class="tab-count">${bundles.length}</span>
+          </button>
+          <button type="button" class="tab-btn ${activeTab === 'codes' ? 'is-active' : ''}" data-atab="codes">
+            أكواد التفعيل <span class="tab-count">${codesSummary.unusedCount || 0} متاح</span>
           </button>
           <button type="button" class="tab-btn ${activeTab === 'users' ? 'is-active' : ''}" data-atab="users">
             المستخدمون والأجهزة <span class="tab-count">${users.length}</span>
@@ -275,7 +457,7 @@ export async function renderAdminView(container, onSettingsChanged) {
             المقررات والتفعيل اليدوي <span class="tab-count">${courses.length}</span>
           </button>
           <button type="button" class="tab-btn ${activeTab === 'notifications' ? 'is-active' : ''}" data-atab="notifications">
-            الإشعارات (تيليجرام / واتساب / SMS) <span class="tab-count">${notifySummary.sentCount || 0}</span>
+            الإشعارات الفورية <span class="tab-count">${notifySummary.sentCount || 0}</span>
           </button>
           <button type="button" class="tab-btn ${activeTab === 'security' ? 'is-active' : ''}" data-atab="security">
             الأمان وسجل الدخول <span class="tab-count">${securityLogs.length}</span>
@@ -303,11 +485,451 @@ export async function renderAdminView(container, onSettingsChanged) {
 
     const panel = container.querySelector('#admin-tab-panel');
     if (activeTab === 'payments') renderPaymentsPanel(panel);
+    else if (activeTab === 'bundles') renderBundlesPanel(panel);
+    else if (activeTab === 'codes') renderActivationCodesPanel(panel);
     else if (activeTab === 'users') renderUsersPanel(panel);
     else if (activeTab === 'courses') renderCoursesPanel(panel);
     else if (activeTab === 'notifications') renderNotificationsPanel(panel);
     else if (activeTab === 'security') renderSecurityPanel(panel);
     else renderSettingsPanel(panel);
+  };
+
+  const renderBundlesPanel = (panel) => {
+    panel.innerHTML = `
+      <div class="section-head" style="margin-bottom:16px;">
+        <div>
+          <h3 style="font-size:1.18rem;">إدارة الباقات والعروض المخفّضة (${bundles.length})</h3>
+          <p class="field-hint">أنشئ باقات تجمع أكثر من مقرر بسعر مخفّض؛ عند موافقة الأدمن على إيصال الباقة أو استخدام كودها تُفعّل كل موادها للطالب تلقائياً.</p>
+        </div>
+        <button type="button" class="btn btn--primary" id="new-bundle-btn">+ إنشاء باقة مخفّضة</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>اسم الباقة والقسم</th>
+              <th>المقررات المشمولة</th>
+              <th>السعر والخصم</th>
+              <th>الحالة</th>
+              <th>الإجراءات</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              !bundles.length
+                ? `<tr><td colspan="5" style="text-align:center;color:var(--ink-muted);padding:32px;">لا توجد باقات مضافة بعد — اضغط «+ إنشاء باقة مخفّضة» لإضافة أول عرض.</td></tr>`
+                : bundles
+                    .map(
+                      (b) => `
+                      <tr>
+                        <td>
+                          <strong style="display:block;font-family:var(--font-display);">${esc(b.title)}</strong>
+                          <span class="badge badge--gold" style="margin-top:4px;">${esc(b.category)}</span>
+                          ${b.description ? `<small style="display:block;color:var(--ink-secondary);margin-top:4px;max-width:280px;">${esc(b.description)}</small>` : ''}
+                        </td>
+                        <td>
+                          <div style="display:flex;flex-wrap:wrap;gap:5px;max-width:340px;">
+                            ${(b.courses || [])
+                              .map(
+                                (c) =>
+                                  `<span class="badge badge--neutral">${esc(c.title)} (<span class="mono">${esc(c.code)}</span>)</span>`
+                              )
+                              .join('')}
+                          </div>
+                        </td>
+                        <td class="num">
+                          ${
+                            b.original_price > b.price
+                              ? `<div class="price-old">${formatEGP(b.original_price)}</div>`
+                              : ''
+                          }
+                          <strong style="color:var(--brand-emerald);font-size:1rem;">${formatEGP(b.price)}</strong>
+                          ${
+                            b.savings_percent > 0
+                              ? `<div><span class="badge badge--success">خصم ${b.savings_percent}%</span></div>`
+                              : ''
+                          }
+                        </td>
+                        <td>
+                          ${
+                            b.is_active
+                              ? '<span class="badge badge--success">مفعّلة وظاهرة</span>'
+                              : '<span class="badge badge--neutral">مخفية</span>'
+                          }
+                        </td>
+                        <td>
+                          <div class="actions-row">
+                            <button type="button" class="btn btn--secondary btn--sm" data-edit-bundle="${b.id}">تعديل</button>
+                            <button type="button" class="btn btn--ghost btn--sm" data-toggle-bundle="${b.id}" data-active="${b.is_active ? '1' : '0'}">
+                              ${b.is_active ? 'إخفاء' : 'تفعيل'}
+                            </button>
+                            <button type="button" class="btn btn--danger btn--sm" data-del-bundle="${b.id}">حذف</button>
+                          </div>
+                        </td>
+                      </tr>
+                    `
+                    )
+                    .join('')
+            }
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    panel.querySelector('#new-bundle-btn')?.addEventListener('click', () => openBundleModal(null));
+
+    panel.querySelectorAll('[data-edit-bundle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = bundles.find((b) => b.id === Number(btn.dataset.editBundle));
+        if (target) openBundleModal(target);
+      });
+    });
+
+    panel.querySelectorAll('[data-toggle-bundle]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.toggleBundle);
+        const currentlyActive = btn.dataset.active === '1';
+        try {
+          const res = await apiRequest(`/api/admin/bundles/${id}`, {
+            method: 'PUT',
+            body: { is_active: !currentlyActive },
+          });
+          showToast(res.message, 'success');
+          await loadAll();
+          draw();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+
+    panel.querySelectorAll('[data-del-bundle]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.delBundle);
+        if (!confirm('هل أنت متأكد من حذف هذه الباقة؟ (لن يتأثر الطلاب المشتركون مسبقاً في مقرراتها)')) return;
+        try {
+          const res = await apiRequest(`/api/admin/bundles/${id}`, { method: 'DELETE' });
+          showToast(res.message, 'success');
+          await loadAll();
+          draw();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+  };
+
+  const renderActivationCodesPanel = (panel) => {
+    const statusBadge = (st) => {
+      if (st === 'unused') return '<span class="badge badge--emerald">متاح</span>';
+      if (st === 'used') return '<span class="badge badge--success">مستخدم</span>';
+      return '<span class="badge badge--danger">ملغي</span>';
+    };
+
+    panel.innerHTML = `
+      <div class="card card-pad" style="margin-bottom:22px;">
+        <h3 style="font-size:1.12rem;margin-bottom:6px;">توليد دفعة أكواد تفعيل سريعة (AQL-XXXX-XXXX)</h3>
+        <p class="field-hint" style="margin-bottom:14px;">
+          ولّد من ١ إلى ٢٠٠ كود دفعة واحدة بدون حروف متشابهة لتوزيعها على المراكز أو الطلاب وتفعيل المقرر أو الباقة لحظياً.
+        </p>
+        <form id="generate-codes-form" class="form-grid">
+          <div class="form-grid form-grid--2">
+            <div class="field">
+              <label for="gc-type">ربط الأكواد بـ</label>
+              <select class="select" id="gc-type" name="target_type">
+                <option value="bundle" ${bundles.length ? 'selected' : ''}>باقة مواد مخفّضة كاملة</option>
+                <option value="course" ${!bundles.length ? 'selected' : ''}>مقرر دراسي منفرد</option>
+              </select>
+            </div>
+
+            <div class="field" id="gc-bundle-wrap" ${bundles.length ? '' : 'hidden'}>
+              <label for="gc-bundle">اختر الباقة</label>
+              <select class="select" id="gc-bundle" name="bundle_id">
+                ${bundles
+                  .map(
+                    (b) =>
+                      `<option value="${b.id}">${esc(b.title)} (${formatEGP(b.price)})</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+
+            <div class="field" id="gc-course-wrap" ${!bundles.length ? '' : 'hidden'}>
+              <label for="gc-course">اختر المقرر الدراسي</label>
+              <select class="select" id="gc-course" name="course_id">
+                ${courses
+                  .map(
+                    (c) =>
+                      `<option value="${c.id}">${esc(c.title)} — ${esc(c.code)} (${formatEGP(c.price_egp)})</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid form-grid--2">
+            <div class="field">
+              <label for="gc-qty">عدد الأكواد المطلوب توليدها (١ إلى ٢٠٠)</label>
+              <input class="input num" id="gc-qty" name="quantity" type="number" min="1" max="200" required value="20" />
+            </div>
+            <div class="field">
+              <label for="gc-batch">اسم الدفعة / السنتر</label>
+              <input class="input" id="gc-batch" name="batch_label" required placeholder="مثال: سنتر أكتوبر — دفعة المعادلة" />
+            </div>
+          </div>
+
+          <div class="form-grid form-grid--2" style="align-items:end;">
+            <div class="field">
+              <label for="gc-exp">تاريخ انتهاء الصلاحية (اختياري)</label>
+              <input class="input mono" id="gc-exp" name="expires_at" type="date" />
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn btn--primary" id="gc-submit-btn">توليد الأكواد الآن</button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <div class="filter-bar">
+        <div class="filter-row">
+          <div class="pill-group">
+            ${[
+              ['all', `الكل (${codesSummary.totalCount || 0})`],
+              ['unused', `متاح (${codesSummary.unusedCount || 0})`],
+              ['used', `مستخدم (${codesSummary.usedCount || 0})`],
+              ['cancelled', `ملغي (${codesSummary.cancelledCount || 0})`],
+            ]
+              .map(
+                ([val, label]) =>
+                  `<button type="button" class="filter-pill ${codeStatusFilter === val ? 'is-active' : ''}" data-cstatus="${val}">${label}</button>`
+              )
+              .join('')}
+          </div>
+
+          <form id="codes-search-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input
+              type="search"
+              class="input"
+              id="codes-search-input"
+              style="width:230px;padding:7px 12px;"
+              placeholder="ابحث بالكود أو الدفعة أو الطالب..."
+              value="${esc(codeSearchQuery)}"
+            />
+            <button type="submit" class="btn btn--secondary btn--sm">بحث</button>
+          </form>
+
+          <div class="actions-row" style="flex-wrap:wrap;">
+            <button type="button" class="btn btn--secondary btn--sm" id="copy-unused-codes-btn">نسخ الأكواد المتاحة</button>
+            <button type="button" class="btn btn--primary btn--sm" id="export-codes-csv-btn">تصدير Excel (CSV)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>الكود</th>
+              <th>الدفعة</th>
+              <th>المقرر / الباقة المرتبطة</th>
+              <th>الحالة</th>
+              <th>الطالب المستخدم وتاريخ التفعيل</th>
+              <th>إجراءات</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              !activationCodes.length
+                ? `<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:32px;">لا توجد أكواد تفعيل مطابقة — استخدم النموذج أعلاه لتوليد دفعة أكواد جديدة.</td></tr>`
+                : activationCodes
+                    .map(
+                      (ac) => `
+                      <tr>
+                        <td>
+                          <strong class="mono" style="font-size:0.92rem;letter-spacing:0.04em;color:var(--brand-emerald);">${esc(ac.code)}</strong>
+                        </td>
+                        <td>
+                          <span style="font-size:0.85rem;font-weight:600;">${esc(ac.batch_label || '—')}</span>
+                          ${
+                            ac.expires_at
+                              ? `<small style="display:block;color:var(--ink-muted);font-size:0.75rem;">ينتهي: ${esc(ac.expires_at)}</small>`
+                              : ''
+                          }
+                        </td>
+                        <td>
+                          ${
+                            ac.bundle_id && ac.bundle_title
+                              ? `<span class="badge badge--gold">باقة</span> <strong style="font-size:0.85rem;">${esc(ac.bundle_title)}</strong>`
+                              : `<span class="badge badge--neutral">مقرر</span> <strong style="font-size:0.85rem;">${esc(ac.course_title || '—')}</strong>`
+                          }
+                        </td>
+                        <td>${statusBadge(ac.status)}</td>
+                        <td style="font-size:0.82rem;">
+                          ${
+                            ac.status === 'used' && ac.used_by_name
+                              ? `
+                                <strong>${esc(ac.used_by_name)}</strong>
+                                <div class="mono" style="font-size:0.76rem;color:var(--ink-muted);">${esc(ac.used_by_phone || ac.used_by_email || '')}</div>
+                                <div style="font-size:0.74rem;color:var(--brand-emerald);">${formatDate(ac.used_at)}</div>
+                              `
+                              : `<span class="field-hint">أُنشئ: ${formatDate(ac.created_at)}</span>`
+                          }
+                        </td>
+                        <td>
+                          <div class="actions-row">
+                            <button type="button" class="btn btn--secondary btn--sm" data-copy-code="${esc(ac.code)}">نسخ</button>
+                            ${
+                              ac.status === 'unused'
+                                ? `<button type="button" class="btn btn--danger btn--sm" data-cancel-code="${ac.id}">إلغاء كود</button>`
+                                : ''
+                            }
+                          </div>
+                        </td>
+                      </tr>
+                    `
+                    )
+                    .join('')
+            }
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    const typeSelect = panel.querySelector('#gc-type');
+    const bundleWrap = panel.querySelector('#gc-bundle-wrap');
+    const courseWrap = panel.querySelector('#gc-course-wrap');
+    typeSelect?.addEventListener('change', () => {
+      const isBundle = typeSelect.value === 'bundle';
+      bundleWrap.hidden = !isBundle;
+      courseWrap.hidden = isBundle;
+    });
+
+    panel.querySelector('#generate-codes-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const fd = new FormData(form);
+      const tType = fd.get('target_type');
+      const submitBtn = panel.querySelector('#gc-submit-btn');
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'جاري توليد الأكواد...';
+
+      try {
+        const res = await apiRequest('/api/admin/activation-codes/generate', {
+          method: 'POST',
+          body: {
+            target_type: tType,
+            bundle_id: tType === 'bundle' ? Number(fd.get('bundle_id')) : null,
+            course_id: tType === 'course' ? Number(fd.get('course_id')) : null,
+            quantity: Number(fd.get('quantity')),
+            batch_label: fd.get('batch_label'),
+            expires_at: fd.get('expires_at') || null,
+          },
+        });
+        showToast(res.message, 'success');
+        codeStatusFilter = 'all';
+        await loadAll();
+        draw();
+      } catch (err) {
+        showToast(err.message, 'error');
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'توليد الأكواد الآن';
+      }
+    });
+
+    panel.querySelectorAll('[data-cstatus]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        codeStatusFilter = btn.dataset.cstatus;
+        await loadAll();
+        draw();
+      });
+    });
+
+    panel.querySelector('#codes-search-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      codeSearchQuery = panel.querySelector('#codes-search-input')?.value || '';
+      await loadAll();
+      draw();
+    });
+
+    panel.querySelectorAll('[data-copy-code]').forEach((btn) => {
+      btn.addEventListener('click', () => copyToClipboard(btn.dataset.copyCode, 'تم نسخ الكود'));
+    });
+
+    panel.querySelector('#copy-unused-codes-btn')?.addEventListener('click', () => {
+      const unusedList = activationCodes.filter((c) => c.status === 'unused').map((c) => c.code);
+      if (!unusedList.length) {
+        showToast('لا توجد أكواد متاحة حالياً لنسخها', 'error');
+        return;
+      }
+      copyToClipboard(
+        unusedList.join('\n'),
+        `تم نسخ ${unusedList.length} كود تفعيل متاح إلى الحافظة`
+      );
+    });
+
+    panel.querySelector('#export-codes-csv-btn')?.addEventListener('click', () => {
+      if (!activationCodes.length) {
+        showToast('لا توجد أكواد في الجدول لتصديرها', 'error');
+        return;
+      }
+      const csvEsc = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+      const headers = [
+        'الكود',
+        'الدفعة',
+        'النوع',
+        'المقرر أو الباقة',
+        'الحالة',
+        'الطالب المستخدم',
+        'هاتف الطالب',
+        'تاريخ الاستخدام',
+        'تاريخ الانتهاء',
+        'تاريخ الإنشاء',
+      ];
+      const statusAr = { unused: 'متاح', used: 'مستخدم', cancelled: 'ملغي' };
+      const rows = activationCodes.map((ac) => [
+        ac.code,
+        ac.batch_label || '',
+        ac.bundle_id ? 'باقة' : 'مقرر',
+        ac.bundle_title || ac.course_title || '',
+        statusAr[ac.status] || ac.status,
+        ac.used_by_name || '',
+        ac.used_by_phone || '',
+        ac.used_at || '',
+        ac.expires_at || '',
+        ac.created_at || '',
+      ]);
+      const csvContent =
+        '\uFEFF' + [headers.map(csvEsc).join(','), ...rows.map((r) => r.map(csvEsc).join(','))].join('\r\n');
+
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `aql-activation-codes-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`تم تصدير ${activationCodes.length} كود في ملف Excel (CSV)`, 'success');
+    });
+
+    panel.querySelectorAll('[data-cancel-code]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.cancelCode);
+        if (!confirm('هل تريد إلغاء صلاحية هذا الكود نهائياً؟')) return;
+        try {
+          const res = await apiRequest(`/api/admin/activation-codes/${id}/cancel`, {
+            method: 'PATCH',
+          });
+          showToast(res.message, 'success');
+          await loadAll();
+          draw();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
   };
 
   const renderPaymentsPanel = (panel) => {
@@ -348,7 +970,7 @@ export async function renderAdminView(container, onSettingsChanged) {
           <thead>
             <tr>
               <th>الطالب</th>
-              <th>المقرر والمبلغ</th>
+              <th>المقرر / الباقة والمبلغ</th>
               <th>وسيلة الدفع</th>
               <th>حساب المحوّل والمرجع</th>
               <th>الإيصال</th>
@@ -369,7 +991,11 @@ export async function renderAdminView(container, onSettingsChanged) {
                           <small style="color:var(--ink-muted);">${esc(p.student_year || '')} • ${esc(p.student_phone)}</small>
                         </td>
                         <td>
-                          <strong style="display:block;font-size:0.86rem;">${esc(p.course_title)}</strong>
+                          ${
+                            p.bundle_id && p.bundle_title
+                              ? `<span class="badge badge--gold" style="margin-bottom:4px;">باقة (${p.bundle_courses_count || ''} مواد)</span><strong style="display:block;font-size:0.86rem;">${esc(p.bundle_title)}</strong>`
+                              : `<strong style="display:block;font-size:0.86rem;">${esc(p.course_title)}</strong>`
+                          }
                           <span class="num" style="color:var(--brand-emerald);font-weight:700;">${formatEGP(p.amount_egp)}</span>
                         </td>
                         <td>${paymentMethodBadge(p.method)}</td>
@@ -393,8 +1019,9 @@ export async function renderAdminView(container, onSettingsChanged) {
                           ${(() => {
                             const digits = String(p.student_phone || '').replace(/\D/g, '');
                             const waPhone = digits.startsWith('01') ? `2${digits}` : digits;
+                            const itemLabel = p.bundle_title ? `باقة "${p.bundle_title}"` : `مقرر "${p.course_title}"`;
                             const waMsg = encodeURIComponent(
-                              `أهلاً ${p.student_name}، بخصوص اشتراكك في مقرر "${p.course_title}" على منصة عقل (المرجع: ${p.reference_code}).`
+                              `أهلاً ${p.student_name}، بخصوص اشتراكك في ${itemLabel} على منصة عقل (المرجع: ${p.reference_code}).`
                             );
                             const waLink = waPhone
                               ? `<a href="https://wa.me/${waPhone}?text=${waMsg}" target="_blank" rel="noopener" class="btn btn--secondary btn--sm" title="مراسلة الطالب على واتساب">واتساب</a>`

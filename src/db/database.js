@@ -97,10 +97,30 @@ function initSchema(db) {
       FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS bundles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'معادلة كلية الأعمال',
+      price INTEGER NOT NULL DEFAULT 0,
+      original_price INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS bundle_courses (
+      bundle_id INTEGER NOT NULL,
+      course_id INTEGER NOT NULL,
+      PRIMARY KEY (bundle_id, course_id),
+      FOREIGN KEY (bundle_id) REFERENCES bundles(id) ON DELETE CASCADE,
+      FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS payments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       student_id INTEGER NOT NULL,
       course_id INTEGER NOT NULL,
+      bundle_id INTEGER,
       method TEXT NOT NULL CHECK(method IN ('vodafone_cash', 'instapay')),
       amount_egp INTEGER NOT NULL,
       sender_account TEXT NOT NULL,
@@ -114,7 +134,26 @@ function initSchema(db) {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE,
+      FOREIGN KEY (bundle_id) REFERENCES bundles(id) ON DELETE SET NULL,
       FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS activation_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      course_id INTEGER,
+      bundle_id INTEGER,
+      batch_label TEXT NOT NULL DEFAULT '',
+      created_by INTEGER,
+      used_by INTEGER,
+      used_at TEXT,
+      expires_at TEXT,
+      status TEXT NOT NULL DEFAULT 'unused' CHECK(status IN ('unused', 'used', 'cancelled')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE SET NULL,
+      FOREIGN KEY (bundle_id) REFERENCES bundles(id) ON DELETE SET NULL,
+      FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (used_by) REFERENCES users(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS enrollments (
@@ -193,6 +232,15 @@ function initSchema(db) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+
+  // Safe non-destructive migrations for existing databases
+  const paymentColumns = db
+    .prepare('PRAGMA table_info(payments)')
+    .all()
+    .map((col) => col.name);
+  if (!paymentColumns.includes('bundle_id')) {
+    db.exec('ALTER TABLE payments ADD COLUMN bundle_id INTEGER REFERENCES bundles(id) ON DELETE SET NULL;');
+  }
 }
 
 const PUBLIC_SETTING_KEYS = new Set([

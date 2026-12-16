@@ -1,5 +1,5 @@
-import { apiRequest } from '../api.js?v=2';
-import { COLLEGE_YEARS, DEPARTMENTS, state } from '../state.js?v=2';
+import { apiRequest } from '../api.js?v=3';
+import { COLLEGE_YEARS, DEPARTMENTS, state } from '../state.js?v=3';
 import {
   esc,
   formatEGP,
@@ -7,8 +7,8 @@ import {
   showToast,
   paymentMethodBadge,
   paymentStatusBadge,
-} from '../ui.js?v=2';
-import { openPaymentCheckoutModal } from './paymentModal.js?v=2';
+} from '../ui.js?v=3';
+import { openPaymentCheckoutModal } from './paymentModal.js?v=3';
 
 const COLLEGE_DEPARTMENTS = DEPARTMENTS.filter(
   (d) => d !== 'معادلة كلية الأعمال' && d !== 'الشهادات المهنية وسوق العمل'
@@ -39,24 +39,30 @@ export async function renderLandingView(container) {
   let selectedDept = 'الكل';
   let searchQuery = '';
 
-  let cachedStats = { coursesCount: 0, studentsCount: 0, instructorsCount: 0, lessonsCount: 0 };
+  let cachedStats = { coursesCount: 0, bundlesCount: 0, studentsCount: 0, instructorsCount: 0, lessonsCount: 0 };
   let allCourses = [];
+  let allBundles = [];
 
   container.innerHTML = renderLoading('جاري تجهيز أقسام منصة عقل...');
 
-  try {
+  const reloadCatalog = async () => {
     const data = await apiRequest('/api/courses');
     allCourses = data.courses || [];
+    allBundles = data.bundles || [];
     if (data.stats) cachedStats = data.stats;
     if (data.settings) state.settings = data.settings;
+  };
+
+  try {
+    await reloadCatalog();
   } catch (err) {
     container.innerHTML = `<div class="container section"><div class="empty-state"><h3>تعذر تحميل المقررات</h3><p>${esc(err.message)}</p></div></div>`;
     return;
   }
 
-  const eqCourses = allCourses.filter((c) => c.academic_year === 'معادلة كلية الأعمال');
-  const collegeCourses = allCourses.filter((c) => COLLEGE_YEARS.includes(c.academic_year));
-  const proCourses = allCourses.filter((c) => c.academic_year === 'الشهادات المهنية');
+  const getEqCourses = () => allCourses.filter((c) => c.academic_year === 'معادلة كلية الأعمال');
+  const getCollegeCourses = () => allCourses.filter((c) => COLLEGE_YEARS.includes(c.academic_year));
+  const getProCourses = () => allCourses.filter((c) => c.academic_year === 'الشهادات المهنية');
 
   const renderCourseCard = (c) => {
     let ctaHtml = `<a href="#/course/${c.id}" class="btn btn--primary btn--sm">استعراض والاشتراك</a>`;
@@ -96,6 +102,99 @@ export async function renderLandingView(container) {
     `;
   };
 
+  const renderBundlesSection = (
+    bundlesList,
+    headingTitle = 'الباقات والعروض المميزة',
+    headingSub = 'وفّر في رسوم الاشتراك واحصل على تفعيل كامل لمجموعة مقررات دفعة واحدة عبر فودافون كاش أو إنستا باي أو كود تفعيل سريع'
+  ) => {
+    if (!bundlesList || !bundlesList.length) return '';
+
+    return `
+      <div class="bundles-section-wrap" id="bundles-featured-section">
+        <div class="section-head">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+              <span class="badge badge--gold">عروض التوفير</span>
+              <h2>${esc(headingTitle)}</h2>
+            </div>
+            <p>${esc(headingSub)}</p>
+          </div>
+        </div>
+
+        <div class="bundles-grid">
+          ${bundlesList
+            .map((b) => {
+              const firstCourseId = b.courses?.[0]?.id;
+              let actionBtnHtml = `<button type="button" class="btn btn--primary" data-buy-bundle="${b.id}">اشترك في الباقة</button>`;
+              if (b.is_enrolled) {
+                actionBtnHtml = firstCourseId
+                  ? `<a href="#/course/${firstCourseId}" class="btn btn--success">✓ الباقة مُفعّلة — ابدأ المذاكرة</a>`
+                  : `<span class="badge badge--success">✓ الباقة مُفعّلة بالكامل</span>`;
+              } else if (b.latest_payment?.status === 'pending') {
+                actionBtnHtml = `<button type="button" class="btn btn--secondary" disabled>إيصال الباقة قيد المراجعة</button>`;
+              }
+
+              return `
+                <article class="bundle-card">
+                  <div class="bundle-top-row">
+                    <span class="badge badge--gold">${esc(b.category || 'باقة مجمّعة')}</span>
+                    ${
+                      b.savings_percent > 0
+                        ? `<span class="savings-pill num">وفّر ${b.savings_percent}% (${formatEGP(b.savings_egp)})</span>`
+                        : `<span class="badge badge--emerald num">${(b.courses || []).length} مقررات</span>`
+                    }
+                  </div>
+                  <h3 class="bundle-title">${esc(b.title)}</h3>
+                  ${b.description ? `<p class="bundle-desc">${esc(b.description)}</p>` : ''}
+                  <ul class="bundle-courses-list">
+                    ${(b.courses || [])
+                      .map(
+                        (c) => `
+                        <li>
+                          <span>✓ <a href="#/course/${c.id}" style="text-decoration:underline;text-underline-offset:3px;">${esc(c.title)}</a></span>
+                          <span class="mono" style="font-size:0.76rem;color:var(--ink-muted);">${esc(c.code)}</span>
+                        </li>
+                      `
+                      )
+                      .join('')}
+                  </ul>
+                  <div class="bundle-footer">
+                    <div class="bundle-price-block num">
+                      ${
+                        b.original_price > b.price
+                          ? `<span class="price-old">${formatEGP(b.original_price)}</span>`
+                          : ''
+                      }
+                      <span class="price-new">${formatEGP(b.price)}</span>
+                    </div>
+                    ${actionBtnHtml}
+                  </div>
+                </article>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+  };
+
+  const bindBundleButtons = (rootEl) => {
+    rootEl.querySelectorAll('[data-buy-bundle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const bundle = allBundles.find((x) => x.id === Number(btn.dataset.buyBundle));
+        if (!bundle) return;
+        openPaymentCheckoutModal({ ...bundle, isBundle: true }, async () => {
+          try {
+            await reloadCatalog();
+            drawPortalContent();
+          } catch {
+            // ignore background refresh error
+          }
+        });
+      });
+    });
+  };
+
   const renderBreadcrumb = (items, backLabel, onBackAction) => `
     <nav class="breadcrumb-bar" aria-label="مسار التنقل">
       <div class="breadcrumb-trail">
@@ -132,7 +231,11 @@ export async function renderLandingView(container) {
     const slot = container.querySelector('#portals-dynamic-slot');
     if (!slot) return;
 
-    // 1) Home State: 3 Main Distinct Portal Cards
+    const eqCourses = getEqCourses();
+    const collegeCourses = getCollegeCourses();
+    const proCourses = getProCourses();
+
+    // 1) Home State: 3 Main Distinct Portal Cards + Featured Bundles Section
     if (!activePortal) {
       slot.innerHTML = `
         <div class="section-head">
@@ -205,6 +308,8 @@ export async function renderLandingView(container) {
             </div>
           </button>
         </div>
+
+        ${renderBundlesSection(allBundles)}
       `;
 
       slot.querySelectorAll('[data-open-portal]').forEach((btn) => {
@@ -217,12 +322,14 @@ export async function renderLandingView(container) {
           container.querySelector('#portals-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
       });
+      bindBundleButtons(slot);
       return;
     }
 
     // 2) Portal A: Equivalence Courses Only (EQ-101..EQ-104)
     if (activePortal === 'equivalence') {
       const filtered = filterList(eqCourses);
+      const eqBundles = allBundles.filter((b) => b.category === 'معادلة كلية الأعمال');
       slot.innerHTML = `
         ${renderBreadcrumb(
           [
@@ -250,6 +357,12 @@ export async function renderLandingView(container) {
               : `<div class="empty-state" style="grid-column:1 / -1;"><h3>لا توجد مواد مطابقة للبحث</h3><p>جرّب مسح نص البحث لعرض مواد المعادلة الأربع.</p></div>`
           }
         </div>
+
+        ${renderBundlesSection(
+          eqBundles,
+          'باقة معادلة كلية الأعمال المخفّضة',
+          'اشترك في مواد المعادلة الأربع معاً بإيصال واحد أو كود تفعيل واحد بسعر مخفّض'
+        )}
       `;
       bindSectionCommonEvents();
       return;
@@ -257,6 +370,7 @@ export async function renderLandingView(container) {
 
     // 3) Portal B (Level 1): College of Commerce & Business -> 4 Academic Year Cards
     if (activePortal === 'college' && !selectedYear) {
+      const collegeBundles = allBundles.filter((b) => COLLEGE_YEARS.includes(b.category));
       slot.innerHTML = `
         ${renderBreadcrumb(
           [
@@ -295,6 +409,12 @@ export async function renderLandingView(container) {
             `;
           }).join('')}
         </div>
+
+        ${renderBundlesSection(
+          collegeBundles,
+          'باقات الفرق الجامعية المخفّضة',
+          'باقات مجمّعة لمواد الفرق الدراسية بتخفيض مباشر وتفعيل شامل'
+        )}
       `;
 
       bindSectionCommonEvents();
@@ -313,6 +433,7 @@ export async function renderLandingView(container) {
     if (activePortal === 'college' && selectedYear) {
       const yearList = collegeCourses.filter((c) => c.academic_year === selectedYear);
       const filtered = filterList(yearList);
+      const yearBundles = allBundles.filter((b) => b.category === selectedYear);
       slot.innerHTML = `
         ${renderBreadcrumb(
           [
@@ -358,6 +479,8 @@ export async function renderLandingView(container) {
               : `<div class="empty-state" style="grid-column:1 / -1;"><h3>لا توجد مقررات مطابقة في ${esc(selectedYear)}</h3><p>جرّب اختيار «جميع الأقسام» أو مسح نص البحث.</p></div>`
           }
         </div>
+
+        ${renderBundlesSection(yearBundles, `باقات ${selectedYear} المخفّضة`)}
       `;
 
       bindSectionCommonEvents();
@@ -371,6 +494,9 @@ export async function renderLandingView(container) {
     // 5) Portal C: Professional Certificates & Career Prep Only
     if (activePortal === 'certificates') {
       const filtered = filterList(proCourses);
+      const certBundles = allBundles.filter(
+        (b) => b.category === 'الشهادات المهنية' || b.category === 'الشهادات المهنية وسوق العمل'
+      );
       slot.innerHTML = `
         ${renderBreadcrumb(
           [
@@ -398,6 +524,8 @@ export async function renderLandingView(container) {
               : `<div class="empty-state" style="grid-column:1 / -1;"><h3>لا توجد برامج مطابقة للبحث</h3><p>سيتم إضافة المزيد من كورسات الشهادات المهنية قريباً.</p></div>`
           }
         </div>
+
+        ${renderBundlesSection(certBundles, 'باقات الشهادات المهنية وسوق العمل')}
       `;
       bindSectionCommonEvents();
     }
@@ -431,6 +559,8 @@ export async function renderLandingView(container) {
       navigateAction(e.currentTarget.dataset.back);
     });
 
+    bindBundleButtons(slot);
+
     const searchInput = slot.querySelector('#section-search');
     if (searchInput) {
       searchInput.addEventListener('input', (e) => {
@@ -453,10 +583,10 @@ export async function renderLandingView(container) {
           <span class="hero-kicker">منصة عقل التعليمية — كلية الأعمال</span>
           <h1 class="hero-title">تفوّقك من المعادلة وحتى التخرج وسوق العمل يبدأ من هنا</h1>
           <p class="hero-subtitle">
-            ثلاث بوابات تعليمية منظمة تجمع بين تأهيل معادلة كلية الأعمال، ومقررات الفرق الأربع لكلية التجارة والأعمال، وبرامج الشهادات المهنية — باشتراك مباشر عبر فودافون كاش وإنستا باي.
+            ثلاث بوابات تعليمية منظمة تجمع بين تأهيل معادلة كلية الأعمال، ومقررات الفرق الأربع لكلية التجارة والأعمال، وبرامج الشهادات المهنية — باشتراك مباشر عبر فودافون كاش وإنستا باي وأكواد التفعيل السريعة.
           </p>
           <div class="hero-cta">
-            <button type="button" class="btn btn--primary btn--lg" id="hero-browse-btn">استعراض الأقسام الثلاثة</button>
+            <button type="button" class="btn btn--primary btn--lg" id="hero-browse-btn">استعراض الأقسام والباقات</button>
             ${
               state.user
                 ? `<a href="${state.user.role === 'admin' ? '#/admin' : state.user.role === 'instructor' ? '#/instructor' : '#/student'}" class="btn btn--secondary btn--lg">الانتقال إلى لوحتي</a>`
@@ -470,7 +600,7 @@ export async function renderLandingView(container) {
             </div>
             <div class="hero-metric">
               <strong>${cachedStats.coursesCount}+</strong>
-              <span>مقررات وبرامج معتمدة</span>
+              <span>مقررات وباقات مخفّضة</span>
             </div>
             <div class="hero-metric">
               <strong>${cachedStats.lessonsCount}+</strong>
@@ -484,10 +614,11 @@ export async function renderLandingView(container) {
             <img src="/assets/hero_business_campus.jpg" alt="قاعة مذاكرة حديثة لطلبة كلية الأعمال — منصة عقل" />
           </div>
           <div class="hero-payment-strip">
-            <span>تفعيل فوري بعد مراجعة الإيصال:</span>
+            <span>وسائل الدفع والتفعيل الفوري:</span>
             <div class="payment-pills">
               <span class="pay-badge pay-badge--vf">فودافون كاش</span>
               <span class="pay-badge pay-badge--ip">إنستا باي — InstaPay</span>
+              <span class="badge badge--emerald">كود تفعيل سريع</span>
             </div>
           </div>
         </div>
@@ -576,10 +707,14 @@ export async function renderCourseDetailView(container, courseId) {
                   <p style="font-size:0.83rem;color:var(--ink-primary);">${esc(lp.admin_note)}</p>
                 </div>
                 <button type="button" class="btn btn--primary btn--lg btn--full" id="enroll-pay-btn">إعادة الدفع عبر فودافون كاش أو إنستا باي</button>
+                <button type="button" class="btn btn--secondary btn--full" id="enroll-code-btn" style="margin-top:8px;">تفعيل بكود سريع (AQL-XXXX)</button>
               `
               : `
                 <button type="button" class="btn btn--primary btn--lg btn--full" id="enroll-pay-btn">
                   اشترك الآن (فودافون كاش / إنستا باي)
+                </button>
+                <button type="button" class="btn btn--secondary btn--full" id="enroll-code-btn" style="margin-top:8px;">
+                  معاك كود تفعيل سريع؟ فعّل فوراً
                 </button>
               `
           }
@@ -587,7 +722,7 @@ export async function renderCourseDetailView(container, courseId) {
           <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border-subtle);font-size:0.83rem;color:var(--ink-secondary);display:grid;gap:6px;">
             <div>✓ وصول كامل لجميع المحاضرات والملخصات طوال الفصل الدراسي</div>
             <div>✓ اختبارات تدريبية محلولة مع شرح سبب كل إجابة</div>
-            <div>✓ دعم فوري عبر فودافون كاش وإنستا باي</div>
+            <div>✓ دفع مرن عبر فودافون كاش وإنستا باي أو كود تفعيل فوري</div>
           </div>
         </div>
       `;
@@ -904,6 +1039,9 @@ export async function renderCourseDetailView(container, courseId) {
 
     container.querySelector('#enroll-pay-btn')?.addEventListener('click', openCheckout);
     container.querySelector('#unlock-lesson-btn')?.addEventListener('click', openCheckout);
+    container.querySelector('#enroll-code-btn')?.addEventListener('click', () =>
+      openPaymentCheckoutModal(course, () => renderCourseDetailView(container, courseId), 'activation_code')
+    );
 
     container.querySelector('#tab-lessons-btn')?.addEventListener('click', () => {
       activeTab = 'lessons';

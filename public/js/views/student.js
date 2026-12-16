@@ -1,5 +1,5 @@
-import { apiRequest } from '../api.js?v=2';
-import { ACADEMIC_YEARS, DEPARTMENTS, state } from '../state.js?v=2';
+import { apiRequest } from '../api.js?v=3';
+import { ACADEMIC_YEARS, DEPARTMENTS, state } from '../state.js?v=3';
 import {
   esc,
   formatEGP,
@@ -10,11 +10,56 @@ import {
   openReceiptLightbox,
   renderLoading,
   showToast,
-} from '../ui.js?v=2';
+} from '../ui.js?v=3';
 
 function isPdfAttachment(url) {
   const s = String(url || '').trim();
   return s.startsWith('/uploads/pdfs/') || /\.pdf(\?.*)?$/i.test(s) || /^https?:\/\//i.test(s);
+}
+
+function resolveLessonMedia(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!url) return { type: 'board', src: '' };
+  if (url.startsWith('/uploads/videos/') || /\.(mp4|webm|ogg)(\?.*)?$/i.test(url)) {
+    return { type: 'video', src: url };
+  }
+  const bunnyMatch = url.match(
+    /(?:iframe\.mediadelivery\.net|video\.bunnycdn\.com)\/(?:play|embed)\/([^/?#]+)\/([^/?#]+)/i
+  );
+  if (bunnyMatch) {
+    return {
+      type: 'iframe',
+      src: `https://iframe.mediadelivery.net/embed/${bunnyMatch[1]}/${bunnyMatch[2]}?autoplay=false&preload=true&responsive=true`,
+    };
+  }
+  const vimeoPlayer = url.match(/player\.vimeo\.com\/video\/(\d+)(?:\?([^#]+))?/i);
+  if (vimeoPlayer) {
+    const qs = vimeoPlayer[2]
+      ? `${vimeoPlayer[2]}&dnt=1&title=0&byline=0&portrait=0`
+      : 'dnt=1&title=0&byline=0&portrait=0';
+    return { type: 'iframe', src: `https://player.vimeo.com/video/${vimeoPlayer[1]}?${qs}` };
+  }
+  const vimeoStd = url.match(/vimeo\.com\/(?:manage\/videos\/)?(\d+)(?:\/([a-zA-Z0-9]+))?/i);
+  if (vimeoStd) {
+    const hashParam = vimeoStd[2] ? `h=${vimeoStd[2]}&` : '';
+    return {
+      type: 'iframe',
+      src: `https://player.vimeo.com/video/${vimeoStd[1]}?${hashParam}dnt=1&title=0&byline=0&portrait=0`,
+    };
+  }
+  const ytMatch = url.match(
+    /(?:youtube(?:-nocookie)?\.com\/(?:embed\/|watch\?v=|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i
+  );
+  if (ytMatch) {
+    return {
+      type: 'iframe',
+      src: `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?rel=0&modestbranding=1`,
+    };
+  }
+  if (url.includes('cloudflarestream.com')) {
+    return { type: 'iframe', src: url };
+  }
+  return { type: 'board', src: '' };
 }
 
 function openQuickStudyModal(courseId, courseTitle) {
@@ -46,9 +91,7 @@ function openQuickStudyModal(courseId, courseTitle) {
           wmTimer = null;
         }
         const active = lessons.find((l) => l.id === activeId) || lessons[0];
-        const videoUrl = String(active.video_url || '').trim();
-        const isDirectVideo =
-          videoUrl.startsWith('/uploads/videos/') || /\.(mp4|webm|ogg)(\?.*)?$/i.test(videoUrl);
+        const media = resolveLessonMedia(active.video_url);
         const watermarkOn = state.settings?.watermark_enabled !== 'false' && Boolean(state.user);
         const hasPdf = isPdfAttachment(active.attachment_url);
 
@@ -65,8 +108,10 @@ function openQuickStudyModal(courseId, courseTitle) {
                 : ''
             }
             ${
-              isDirectVideo
-                ? `<video src="${esc(videoUrl)}" controls controlsList="nodownload" playsinline preload="metadata" disablePictureInPicture disableRemotePlayback oncontextmenu="return false;"></video>`
+              media.type === 'iframe'
+                ? `<iframe src="${esc(media.src)}" title="${esc(active.title)}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
+                : media.type === 'video'
+                ? `<video src="${esc(media.src)}" controls controlsList="nodownload" playsinline preload="metadata" disablePictureInPicture disableRemotePlayback oncontextmenu="return false;"></video>`
                 : `
                   <div class="lecture-board">
                     <div>
@@ -202,7 +247,7 @@ export async function renderStudentView(container, onProfileUpdated) {
               ${esc(state.user.academic_year || 'كلية الأعمال')} • ${esc(state.user.department || 'الشعبة العامة')}
             </p>
           </div>
-          <a href="#/" class="btn btn--primary">تصفح مقررات جديدة</a>
+          <a href="#/" class="btn btn--primary">تصفح مقررات وباقات جديدة</a>
         </div>
       </section>
 
@@ -230,6 +275,29 @@ export async function renderStudentView(container, onProfileUpdated) {
           </div>
         </div>
 
+        <div class="quick-redeem-card">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+              <span class="badge badge--emerald">تفعيل فوري</span>
+              <strong style="font-family:var(--font-display);font-size:1.05rem;">معاك كود تفعيل؟</strong>
+            </div>
+            <p style="font-size:0.86rem;color:var(--ink-secondary);">
+              أدخل كود التفعيل السريع (<span class="mono">AQL-XXXX-XXXX</span>) لتفعيل المقرر أو الباقة الكاملة فوراً في حسابك.
+            </p>
+          </div>
+          <form id="student-quick-redeem-form" class="quick-redeem-form">
+            <input
+              class="input code-input"
+              id="student-quick-code"
+              name="code"
+              placeholder="AQL-XXXX-XXXX"
+              autocomplete="off"
+              required
+            />
+            <button type="submit" class="btn btn--primary" id="student-quick-redeem-btn">تفعيل الكود فوراً</button>
+          </form>
+        </div>
+
         <div class="tabs">
           <button type="button" class="tab-btn ${activeTab === 'courses' ? 'is-active' : ''}" data-tab="courses">
             مقرراتي الدراسية <span class="tab-count">${enrolledCourses.length}</span>
@@ -246,6 +314,31 @@ export async function renderStudentView(container, onProfileUpdated) {
       </div>
     `;
 
+    container.querySelector('#student-quick-redeem-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inputEl = container.querySelector('#student-quick-code');
+      const btnEl = container.querySelector('#student-quick-redeem-btn');
+      const codeVal = inputEl?.value?.trim() || '';
+      if (!codeVal) return;
+
+      btnEl.disabled = true;
+      btnEl.textContent = 'جاري التفعيل...';
+      try {
+        const res = await apiRequest('/api/payments/redeem-code', {
+          method: 'POST',
+          body: { code: codeVal },
+        });
+        showToast(res.message, 'success');
+        await loadData();
+        activeTab = 'courses';
+        draw();
+      } catch (err) {
+        showToast(err.message, 'error');
+        btnEl.disabled = false;
+        btnEl.textContent = 'تفعيل الكود فوراً';
+      }
+    });
+
     const panel = container.querySelector('#student-tab-panel');
 
     if (activeTab === 'courses') {
@@ -253,8 +346,8 @@ export async function renderStudentView(container, onProfileUpdated) {
         panel.innerHTML = `
           <div class="empty-state">
             <h3>لم تشترك في أي مقرر بعد</h3>
-            <p style="margin-bottom:16px;">تصفح مقررات فرقتك الدراسية أو معادلة كلية الأعمال واشترك بسهولة عبر فودافون كاش أو إنستا باي.</p>
-            <a href="#/" class="btn btn--primary">استعراض دليل المقررات</a>
+            <p style="margin-bottom:16px;">تصفح مقررات فرقتك الدراسية أو معادلة كلية الأعمال واشترك بسهولة عبر فودافون كاش أو إنستا باي أو أدخل كود التفعيل أعلاه.</p>
+            <a href="#/" class="btn btn--primary">استعراض دليل المقررات والباقات</a>
           </div>
         `;
       } else {
@@ -307,7 +400,7 @@ export async function renderStudentView(container, onProfileUpdated) {
         panel.innerHTML = `
           <div class="empty-state">
             <h3>لا توجد عمليات دفع مسجلة حتى الآن</h3>
-            <p>عند اشتراكك في أي مقرر عبر فودافون كاش أو إنستا باي ستظهر هنا حالة طلبك وإيصالك.</p>
+            <p>عند اشتراكك في أي مقرر أو باقة عبر فودافون كاش أو إنستا باي ستظهر هنا حالة طلبك وإيصالك.</p>
           </div>
         `;
       } else {
@@ -316,7 +409,7 @@ export async function renderStudentView(container, onProfileUpdated) {
             <table class="table">
               <thead>
                 <tr>
-                  <th>المقرر</th>
+                  <th>المقرر / الباقة</th>
                   <th>وسيلة الدفع</th>
                   <th>المبلغ</th>
                   <th>بيانات التحويل</th>
@@ -331,8 +424,17 @@ export async function renderStudentView(container, onProfileUpdated) {
                     (p) => `
                     <tr>
                       <td>
-                        <strong style="display:block;font-family:var(--font-display);">${esc(p.course_title)}</strong>
-                        <small class="mono" style="color:var(--ink-muted);">${esc(p.course_code)}</small>
+                        ${
+                          p.bundle_id && p.bundle_title
+                            ? `
+                              <span class="badge badge--gold" style="margin-bottom:4px;">باقة مخفّضة</span>
+                              <strong style="display:block;font-family:var(--font-display);">${esc(p.bundle_title)}</strong>
+                            `
+                            : `
+                              <strong style="display:block;font-family:var(--font-display);">${esc(p.course_title)}</strong>
+                              <small class="mono" style="color:var(--ink-muted);">${esc(p.course_code)}</small>
+                            `
+                        }
                       </td>
                       <td>${paymentMethodBadge(p.method)}</td>
                       <td class="num"><strong>${formatEGP(p.amount_egp)}</strong></td>
@@ -343,7 +445,7 @@ export async function renderStudentView(container, onProfileUpdated) {
                       <td>
                         ${
                           p.receipt_url
-                            ? `<button type="button" class="receipt-thumb-btn" data-receipt="${esc(p.receipt_url)}" data-title="إيصال ${esc(p.course_title)}">عرض الإيصال</button>`
+                            ? `<button type="button" class="receipt-thumb-btn" data-receipt="${esc(p.receipt_url)}" data-title="إيصال ${esc(p.bundle_title || p.course_title)}">عرض الإيصال</button>`
                             : '—'
                         }
                       </td>

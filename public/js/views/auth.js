@@ -1,6 +1,6 @@
-import { apiRequest } from '../api.js?v=2';
-import { ACADEMIC_YEARS, DEPARTMENTS, state, setSession, getHomeRouteForRole } from '../state.js?v=2';
-import { esc, showToast } from '../ui.js?v=2';
+import { apiRequest } from '../api.js?v=3';
+import { ACADEMIC_YEARS, DEPARTMENTS, state, setSession, getHomeRouteForRole } from '../state.js?v=3';
+import { esc, showToast } from '../ui.js?v=3';
 
 const DEMO_ACCOUNTS = [
   {

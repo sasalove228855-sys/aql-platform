@@ -1,7 +1,12 @@
 const path = require('node:path');
 const express = require('express');
 const config = require('./config');
-const { seedIfEmpty, ensureEquivalenceCourses, ensureProfessionalCourses } = require('./db/seed');
+const {
+  seedIfEmpty,
+  ensureEquivalenceCourses,
+  ensureProfessionalCourses,
+  ensureDefaultBundles,
+} = require('./db/seed');
 const { UPLOADS_DIR, streamVideoWithRange } = require('./utils/uploads');
 const { createRateLimiter } = require('./middleware/rateLimit');
 
@@ -18,7 +23,7 @@ if (config.trustProxy) {
   app.set('trust proxy', 1);
 }
 
-// Initialize database, optionally seed starter data, and always ensure Equivalence & Professional courses exist
+// Initialize database, optionally seed starter data, and always ensure Equivalence, Professional & Default Bundles exist
 if (config.seedDemoData) {
   seedIfEmpty(false);
 } else {
@@ -26,6 +31,7 @@ if (config.seedDemoData) {
   const db = getDb();
   ensureEquivalenceCourses(db);
   ensureProfessionalCourses(db);
+  ensureDefaultBundles(db);
 }
 
 app.use(express.json({ limit: '8mb' }));
@@ -60,6 +66,12 @@ const paymentSubmitLimiter = createRateLimiter({
   windowMs: 15 * 60_000,
   max: 15,
   message: 'تم إرسال عدة طلبات دفع متتالية، يرجى الانتظار قليلاً قبل إعادة المحاولة',
+});
+
+const codeRedeemLimiter = createRateLimiter({
+  windowMs: 15 * 60_000,
+  max: 12,
+  message: 'تم تجاوز عدد محاولات إدخال كود التفعيل المسموحة، يرجى الانتظار ١٥ دقيقة ثم المحاولة مرة أخرى',
 });
 
 // Smooth HTTP Range Streaming (206 Partial Content) for uploaded MP4/WebM lecture videos
@@ -112,8 +124,11 @@ app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/courses', coursesRoutes);
+app.use('/api/payments/redeem-code', codeRedeemLimiter);
 app.use('/api/payments', (req, res, next) => {
-  if (req.method === 'POST') return paymentSubmitLimiter(req, res, next);
+  if (req.method === 'POST' && req.path !== '/redeem-code') {
+    return paymentSubmitLimiter(req, res, next);
+  }
   return next();
 }, paymentsRoutes);
 app.use('/api/instructor', instructorRoutes);

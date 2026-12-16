@@ -1,4 +1,4 @@
-import { apiRequest, getToken, setToken } from './api.js?v=2';
+import { apiRequest, getToken, setToken } from './api.js?v=3';
 
 export const COLLEGE_YEARS = [
   'الفرقة الأولى',

@@ -10,6 +10,7 @@ function seedIfEmpty(force = false) {
     ensureDefaultSettings(db);
     ensureEquivalenceCourses(db);
     ensureProfessionalCourses(db);
+    ensureDefaultBundles(db);
     return false;
   }
 
@@ -18,6 +19,7 @@ function seedIfEmpty(force = false) {
   if (existingUsers > 0 && force) {
     ensureEquivalenceCourses(db);
     ensureProfessionalCourses(db);
+    ensureDefaultBundles(db);
     return false;
   }
 
@@ -639,6 +641,7 @@ function seedIfEmpty(force = false) {
 
   ensureEquivalenceCourses(db);
   ensureProfessionalCourses(db);
+  ensureDefaultBundles(db);
 
   return true;
 }
@@ -991,6 +994,82 @@ function ensureProfessionalCourses(db = getDb()) {
   return added;
 }
 
+/**
+ * Seeds default discounted Course Bundles ONLY if the bundles table is completely empty,
+ * so admin deletions/edits are respected and existing data is never duplicated.
+ */
+function ensureDefaultBundles(db = getDb()) {
+  const existingCount = db.prepare('SELECT COUNT(*) AS cnt FROM bundles').get().cnt;
+  if (existingCount > 0) return 0;
+
+  const insertBundle = db.prepare(`
+    INSERT INTO bundles (title, description, category, price, original_price, is_active)
+    VALUES (?, ?, ?, ?, ?, 1)
+  `);
+  const linkCourse = db.prepare(`
+    INSERT OR IGNORE INTO bundle_courses (bundle_id, course_id)
+    VALUES (?, ?)
+  `);
+
+  let created = 0;
+
+  // 1) باقة معادلة كلية الأعمال الكاملة (4 مواد)
+  const eqRows = db
+    .prepare("SELECT id, price_egp FROM courses WHERE code IN ('EQ-101', 'EQ-102', 'EQ-103', 'EQ-104') ORDER BY code ASC")
+    .all();
+  if (eqRows.length > 0) {
+    const origPrice = eqRows.reduce((sum, r) => sum + (Number(r.price_egp) || 0), 0) || 630;
+    const discPrice = Math.min(origPrice, 450);
+    const b1Id = insertBundle.run(
+      'باقة معادلة كلية الأعمال الكاملة (4 مواد)',
+      'اشترك في مواد المعادلة الأربع معاً (اللغة الإنجليزية + الرياضة البحتة + السلوك التنظيمي + نظم ومعلومات) شاملة المحاضرات وملزمات الـ PDF وبنوك الأسئلة بخصم خاص بإيصال واحد.',
+      'معادلة كلية الأعمال',
+      discPrice,
+      origPrice
+    ).lastInsertRowid;
+    for (const c of eqRows) linkCourse.run(b1Id, c.id);
+    created += 1;
+  }
+
+  // 2) باقة التأسيس الجامعي — الفرقة الأولى
+  const y1Rows = db
+    .prepare("SELECT id, price_egp FROM courses WHERE academic_year = 'الفرقة الأولى' AND is_published = 1 ORDER BY id ASC")
+    .all();
+  if (y1Rows.length >= 2) {
+    const origPrice = y1Rows.reduce((sum, r) => sum + (Number(r.price_egp) || 0), 0);
+    const discPrice = Math.max(100, Math.round((origPrice * 0.75) / 10) * 10);
+    const b2Id = insertBundle.run(
+      `باقة التميز — الفرقة الأولى (${y1Rows.length} مقررات)`,
+      'تجميعة مخفّضة لمقررات الفرقة الأولى بكلية التجارة والأعمال شاملة الشرح التأسيسي والمراجعات النهائية والاختبارات.',
+      'الفرقة الأولى',
+      discPrice,
+      origPrice
+    ).lastInsertRowid;
+    for (const c of y1Rows) linkCourse.run(b2Id, c.id);
+    created += 1;
+  }
+
+  // 3) باقة الشهادات المهنية وسوق العمل الشاملة
+  const proRows = db
+    .prepare("SELECT id, price_egp FROM courses WHERE code IN ('PRO-101', 'PRO-102', 'PRO-103') ORDER BY code ASC")
+    .all();
+  if (proRows.length >= 2) {
+    const origPrice = proRows.reduce((sum, r) => sum + (Number(r.price_egp) || 0), 0);
+    const discPrice = Math.max(200, Math.round((origPrice * 0.72) / 10) * 10);
+    const b3Id = insertBundle.run(
+      'باقة التأهيل المهني وسوق العمل الشاملة (PFA + FMVA + CMA)',
+      'مسار احترافي متكامل يجمع المحاسبة العملية على Excel والتحليل المالي وتأسيس شهادة CMA الدولية بتوفير كبير.',
+      'الشهادات المهنية',
+      discPrice,
+      origPrice
+    ).lastInsertRowid;
+    for (const c of proRows) linkCourse.run(b3Id, c.id);
+    created += 1;
+  }
+
+  return created;
+}
+
 function ensureDefaultSettings(db) {
   const defaults = [
     ['vodafone_cash_number', '01099887766'],
@@ -998,7 +1077,7 @@ function ensureDefaultSettings(db) {
     ['instapay_ipa', 'aql.business@instapay'],
     ['instapay_name', 'Aql Educational Platform — كلية الأعمال'],
     ['support_whatsapp', '01099887766'],
-    ['platform_announcement', 'أهلاً بك في منصة عقل لكلية الأعمال — التفعيل عبر فودافون كاش وإنستا باي خلال دقائق بعد مراجعة الإيصال.'],
+    ['platform_announcement', 'أهلاً بك في منصة عقل لكلية الأعمال — التفعيل عبر فودافون كاش وإنستا باي أو أكواد التفعيل الفورية.'],
     ['max_student_devices', '1'],
     ['watermark_enabled', 'true'],
     ['notify_telegram_enabled', 'false'],
@@ -1029,7 +1108,7 @@ function ensureDefaultSettings(db) {
 
 if (require.main === module) {
   const seeded = seedIfEmpty(false);
-  console.log(seeded ? 'Aql Platform database seeded successfully.' : 'Database already contains data (equivalence & professional courses verified).');
+  console.log(seeded ? 'Aql Platform database seeded successfully.' : 'Database already contains data (equivalence, professional & bundles verified).');
 }
 
-module.exports = { seedIfEmpty, ensureEquivalenceCourses, ensureProfessionalCourses };
+module.exports = { seedIfEmpty, ensureEquivalenceCourses, ensureProfessionalCourses, ensureDefaultBundles };

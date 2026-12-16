@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const express = require('express');
 const { getDb, getSettingsMap, getPublicSettingsMap } = require('../db/database');
 const { requireAuth, requireRole, revokeAllUserSessions } = require('../middleware/auth');
@@ -53,6 +54,13 @@ router.get('/dashboard', (_req, res) => {
   const blockedDevicesCount = db
     .prepare("SELECT COUNT(*) AS cnt FROM security_logs WHERE event_type = 'device_blocked'")
     .get().cnt;
+  const bundlesCount = db.prepare('SELECT COUNT(*) AS cnt FROM bundles').get().cnt;
+  const unusedCodesCount = db
+    .prepare("SELECT COUNT(*) AS cnt FROM activation_codes WHERE status = 'unused'")
+    .get().cnt;
+  const usedCodesCount = db
+    .prepare("SELECT COUNT(*) AS cnt FROM activation_codes WHERE status = 'used'")
+    .get().cnt;
 
   res.json({
     stats: {
@@ -67,12 +75,15 @@ router.get('/dashboard', (_req, res) => {
       coursesCount,
       enrollmentsCount,
       blockedDevicesCount,
+      bundlesCount,
+      unusedCodesCount,
+      usedCodesCount,
     },
     settings: getPublicSettingsMap(db),
   });
 });
 
-// List all Vodafone Cash & InstaPay payments with filters
+// List all Vodafone Cash & InstaPay payments with filters (including Bundle payments)
 router.get('/payments', (req, res) => {
   const { status, method, q } = req.query;
   const db = getDb();
@@ -91,9 +102,9 @@ router.get('/payments', (req, res) => {
   if (q && String(q).trim()) {
     const like = `%${String(q).trim()}%`;
     clauses.push(
-      '(u.full_name LIKE ? OR u.email LIKE ? OR p.sender_account LIKE ? OR p.reference_code LIKE ? OR c.title LIKE ?)'
+      '(u.full_name LIKE ? OR u.email LIKE ? OR p.sender_account LIKE ? OR p.reference_code LIKE ? OR c.title LIKE ? OR b.title LIKE ?)'
     );
-    params.push(like, like, like, like, like);
+    params.push(like, like, like, like, like, like);
   }
 
   const payments = db
@@ -107,12 +118,15 @@ router.get('/payments', (req, res) => {
         u.department AS student_department,
         c.title AS course_title,
         c.code AS course_code,
+        b.title AS bundle_title,
+        (SELECT COUNT(*) FROM bundle_courses bc WHERE bc.bundle_id = p.bundle_id) AS bundle_courses_count,
         inst.full_name AS instructor_name,
         rev.full_name AS reviewer_name
       FROM payments p
       JOIN users u ON u.id = p.student_id
-      JOIN courses c ON c.id = p.course_id
-      JOIN users inst ON inst.id = c.instructor_id
+      LEFT JOIN courses c ON c.id = p.course_id
+      LEFT JOIN bundles b ON b.id = p.bundle_id
+      LEFT JOIN users inst ON inst.id = c.instructor_id
       LEFT JOIN users rev ON rev.id = p.reviewed_by
       WHERE ${clauses.join(' AND ')}
       ORDER BY CASE p.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, p.created_at DESC, p.id DESC
@@ -122,7 +136,7 @@ router.get('/payments', (req, res) => {
   res.json({ payments });
 });
 
-// Approve or Reject a Vodafone Cash / InstaPay payment request
+// Approve or Reject a Vodafone Cash / InstaPay payment request (activates all courses if bundle_id is set)
 router.post('/payments/:id/review', (req, res) => {
   const paymentId = Number(req.params.id);
   const { action, admin_note } = req.body || {};
@@ -141,9 +155,12 @@ router.post('/payments/:id/review', (req, res) => {
   const note =
     String(admin_note || '').trim() ||
     (action === 'approve'
-      ? 'تمت مطابقة الإيصال وتفعيل اشتراك الطالب بنجاح.'
+      ? payment.bundle_id
+        ? 'تمت مطابقة الإيصال وتفعيل جميع مقررات الباقة بنجاح.'
+        : 'تمت مطابقة الإيصال وتفعيل اشتراك الطالب بنجاح.'
       : 'لم يتم التحقق من صحة التحويل، يرجى مراجعة البيانات وإعادة المحاولة.');
 
+  let activatedCount = 1;
   db.exec('BEGIN');
   try {
     db.prepare(`
@@ -153,10 +170,25 @@ router.post('/payments/:id/review', (req, res) => {
     `).run(nextStatus, note, req.user.id, paymentId);
 
     if (action === 'approve') {
-      db.prepare(`
+      const enrollStmt = db.prepare(`
         INSERT OR IGNORE INTO enrollments (student_id, course_id, payment_id)
         VALUES (?, ?, ?)
-      `).run(payment.student_id, payment.course_id, paymentId);
+      `);
+      if (payment.bundle_id) {
+        const bCourses = db
+          .prepare('SELECT course_id FROM bundle_courses WHERE bundle_id = ?')
+          .all(payment.bundle_id);
+        if (bCourses.length) {
+          activatedCount = bCourses.length;
+          for (const row of bCourses) {
+            enrollStmt.run(payment.student_id, row.course_id, paymentId);
+          }
+        } else if (payment.course_id) {
+          enrollStmt.run(payment.student_id, payment.course_id, paymentId);
+        }
+      } else if (payment.course_id) {
+        enrollStmt.run(payment.student_id, payment.course_id, paymentId);
+      }
     } else {
       db.prepare('DELETE FROM enrollments WHERE payment_id = ?').run(paymentId);
     }
@@ -171,20 +203,34 @@ router.post('/payments/:id/review', (req, res) => {
     userId: req.user.id,
     eventType: action === 'approve' ? 'payment_approved' : 'payment_rejected',
     ipAddress: getClientIp(req),
-    details: `${action === 'approve' ? 'قبول' : 'رفض'} طلب الدفع #${paymentId} (${payment.method} — ${payment.amount_egp} ج.م)`,
+    details: `${action === 'approve' ? 'قبول' : 'رفض'} طلب الدفع #${paymentId} (${payment.bundle_id ? `باقة #${payment.bundle_id}` : `مقرر #${payment.course_id}`} — ${payment.method} — ${payment.amount_egp} ج.م)`,
   });
 
   const student = db.prepare('SELECT id, full_name, email, phone FROM users WHERE id = ?').get(payment.student_id);
-  const course = db.prepare('SELECT id, title, code FROM courses WHERE id = ?').get(payment.course_id);
-  if (student && course) {
-    notifyPaymentReviewed({ student, course, payment, action, adminNote: note });
+  const bundle = payment.bundle_id
+    ? db.prepare('SELECT id, title FROM bundles WHERE id = ?').get(payment.bundle_id)
+    : null;
+  const course = payment.course_id
+    ? db.prepare('SELECT id, title, code FROM courses WHERE id = ?').get(payment.course_id)
+    : null;
+  const targetTitle = bundle ? bundle.title : course ? course.title : 'اشتراك منصة عقل';
+  if (student) {
+    notifyPaymentReviewed({
+      student,
+      course: { title: targetTitle },
+      payment,
+      action,
+      adminNote: note,
+    });
   }
 
   const updated = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
   res.json({
     message:
       action === 'approve'
-        ? 'تم قبول الدفع وتفعيل المقرر للطالب تلقائياً'
+        ? payment.bundle_id
+          ? `تم قبول الدفع وتفعيل جميع مقررات الباقة (${activatedCount} مقررات) للطالب تلقائياً`
+          : 'تم قبول الدفع وتفعيل المقرر للطالب تلقائياً'
         : 'تم رفض طلب الدفع وإرسال الملاحظة للطالب',
     payment: updated,
   });
@@ -590,6 +636,369 @@ router.post('/notifications/test', async (req, res) => {
     error: `تعذر إرسال رسالة الاختبار: ${result.error || result.reason || 'خطأ غير معروف'}`,
     result,
   });
+});
+
+// ==========================================================
+// Course Bundles Management (الباقات والعروض المخفّضة)
+// ==========================================================
+function hydrateBundle(db, bundleRow) {
+  const courses = db
+    .prepare(`
+      SELECT c.id, c.title, c.code, c.academic_year, c.department, c.price_egp, c.is_published
+      FROM bundle_courses bc
+      JOIN courses c ON c.id = bc.course_id
+      WHERE bc.bundle_id = ?
+      ORDER BY c.id ASC
+    `)
+    .all(bundleRow.id);
+
+  const sumOriginal = courses.reduce((acc, c) => acc + (Number(c.price_egp) || 0), 0);
+  const origPrice = Math.max(Number(bundleRow.original_price) || 0, sumOriginal, Number(bundleRow.price) || 0);
+  const discPrice = Math.max(0, Number(bundleRow.price) || 0);
+  const savingsEgp = Math.max(0, origPrice - discPrice);
+  const savingsPercent = origPrice > 0 ? Math.round((savingsEgp / origPrice) * 100) : 0;
+
+  return {
+    ...bundleRow,
+    is_active: Boolean(bundleRow.is_active),
+    original_price: origPrice,
+    price: discPrice,
+    savings_egp: savingsEgp,
+    savings_percent: savingsPercent,
+    courses,
+    course_ids: courses.map((c) => c.id),
+  };
+}
+
+router.get('/bundles', (_req, res) => {
+  const db = getDb();
+  const rows = db.prepare('SELECT * FROM bundles ORDER BY id DESC').all();
+  res.json({ bundles: rows.map((b) => hydrateBundle(db, b)) });
+});
+
+router.post('/bundles', (req, res) => {
+  const { title, description, category, price, original_price, is_active, course_ids } = req.body || {};
+
+  if (!title || String(title).trim().length < 3) {
+    return res.status(400).json({ error: 'يرجى إدخال اسم الباقة (٣ أحرف على الأقل)' });
+  }
+  const cleanIds = Array.isArray(course_ids)
+    ? [...new Set(course_ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))]
+    : [];
+  if (!cleanIds.length) {
+    return res.status(400).json({ error: 'يرجى اختيار مقرر واحد على الأقل داخل الباقة' });
+  }
+
+  const db = getDb();
+  const placeholders = cleanIds.map(() => '?').join(',');
+  const matchedCourses = db
+    .prepare(`SELECT id, price_egp FROM courses WHERE id IN (${placeholders})`)
+    .all(...cleanIds);
+  if (matchedCourses.length !== cleanIds.length) {
+    return res.status(400).json({ error: 'أحد المقررات المختارة غير موجود' });
+  }
+
+  const sumPrices = matchedCourses.reduce((acc, c) => acc + (Number(c.price_egp) || 0), 0);
+  const discPrice = Math.max(0, Number(price) || 0);
+  const origPrice = Math.max(discPrice, Number(original_price) || sumPrices);
+  const activeFlag = is_active === false || is_active === 'false' || is_active === 0 ? 0 : 1;
+
+  let bundleId;
+  db.exec('BEGIN');
+  try {
+    const info = db
+      .prepare(`
+        INSERT INTO bundles (title, description, category, price, original_price, is_active)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        String(title).trim(),
+        String(description || '').trim(),
+        String(category || 'معادلة كلية الأعمال').trim(),
+        discPrice,
+        origPrice,
+        activeFlag
+      );
+    bundleId = info.lastInsertRowid;
+
+    const linkStmt = db.prepare('INSERT OR IGNORE INTO bundle_courses (bundle_id, course_id) VALUES (?, ?)');
+    for (const cid of cleanIds) {
+      linkStmt.run(bundleId, cid);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: 'bundle_created',
+    ipAddress: getClientIp(req),
+    details: `إنشاء باقة جديدة: ${String(title).trim()} (${cleanIds.length} مقررات — ${discPrice} ج.م)`,
+  });
+
+  const created = db.prepare('SELECT * FROM bundles WHERE id = ?').get(bundleId);
+  res.status(201).json({
+    message: 'تم إنشاء الباقة المخفّضة بنجاح',
+    bundle: hydrateBundle(db, created),
+  });
+});
+
+router.put('/bundles/:id', (req, res) => {
+  const bundleId = Number(req.params.id);
+  const db = getDb();
+  const existing = db.prepare('SELECT * FROM bundles WHERE id = ?').get(bundleId);
+  if (!existing) {
+    return res.status(404).json({ error: 'الباقة غير موجودة' });
+  }
+
+  const { title, description, category, price, original_price, is_active, course_ids } = req.body || {};
+
+  const nextTitle = title !== undefined ? String(title).trim() : existing.title;
+  if (nextTitle.length < 3) {
+    return res.status(400).json({ error: 'يرجى إدخال اسم الباقة (٣ أحرف على الأقل)' });
+  }
+
+  let cleanIds = null;
+  let sumPrices = 0;
+  if (Array.isArray(course_ids)) {
+    cleanIds = [...new Set(course_ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))];
+    if (!cleanIds.length) {
+      return res.status(400).json({ error: 'يجب أن تحتوي الباقة على مقرر واحد على الأقل' });
+    }
+    const placeholders = cleanIds.map(() => '?').join(',');
+    const matched = db
+      .prepare(`SELECT id, price_egp FROM courses WHERE id IN (${placeholders})`)
+      .all(...cleanIds);
+    if (matched.length !== cleanIds.length) {
+      return res.status(400).json({ error: 'أحد المقررات المختارة غير موجود' });
+    }
+    sumPrices = matched.reduce((acc, c) => acc + (Number(c.price_egp) || 0), 0);
+  }
+
+  const nextDesc = description !== undefined ? String(description).trim() : existing.description;
+  const nextCat = category !== undefined ? String(category).trim() : existing.category;
+  const nextPrice = price !== undefined ? Math.max(0, Number(price) || 0) : existing.price;
+  const nextOrig =
+    original_price !== undefined
+      ? Math.max(nextPrice, Number(original_price) || sumPrices || existing.original_price)
+      : Math.max(nextPrice, sumPrices || existing.original_price);
+  const nextActive =
+    is_active !== undefined
+      ? is_active === true || is_active === 'true' || is_active === 1 || is_active === '1'
+        ? 1
+        : 0
+      : existing.is_active;
+
+  db.exec('BEGIN');
+  try {
+    db.prepare(`
+      UPDATE bundles
+      SET title = ?, description = ?, category = ?, price = ?, original_price = ?, is_active = ?
+      WHERE id = ?
+    `).run(nextTitle, nextDesc, nextCat, nextPrice, nextOrig, nextActive, bundleId);
+
+    if (cleanIds) {
+      db.prepare('DELETE FROM bundle_courses WHERE bundle_id = ?').run(bundleId);
+      const linkStmt = db.prepare('INSERT OR IGNORE INTO bundle_courses (bundle_id, course_id) VALUES (?, ?)');
+      for (const cid of cleanIds) {
+        linkStmt.run(bundleId, cid);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const updated = db.prepare('SELECT * FROM bundles WHERE id = ?').get(bundleId);
+  res.json({
+    message: 'تم تحديث الباقة بنجاح',
+    bundle: hydrateBundle(db, updated),
+  });
+});
+
+router.delete('/bundles/:id', (req, res) => {
+  const bundleId = Number(req.params.id);
+  const db = getDb();
+  const existing = db.prepare('SELECT id, title FROM bundles WHERE id = ?').get(bundleId);
+  if (!existing) {
+    return res.status(404).json({ error: 'الباقة غير موجودة' });
+  }
+
+  db.prepare('DELETE FROM bundles WHERE id = ?').run(bundleId);
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: 'bundle_deleted',
+    ipAddress: getClientIp(req),
+    details: `حذف الباقة: ${existing.title}`,
+  });
+
+  res.json({ message: 'تم حذف الباقة بنجاح' });
+});
+
+// ==========================================================
+// Fast Activation Codes Management (أكواد التفعيل السريعة)
+// ==========================================================
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excludes 0, O, 1, I, L
+
+function generateReadableCode() {
+  let p1 = '';
+  let p2 = '';
+  for (let i = 0; i < 4; i += 1) {
+    p1 += CODE_ALPHABET[crypto.randomInt(0, CODE_ALPHABET.length)];
+    p2 += CODE_ALPHABET[crypto.randomInt(0, CODE_ALPHABET.length)];
+  }
+  return `AQL-${p1}-${p2}`;
+}
+
+router.get('/activation-codes', (req, res) => {
+  const { status, q } = req.query;
+  const db = getDb();
+
+  const clauses = ['1=1'];
+  const params = [];
+
+  if (status && status !== 'all') {
+    clauses.push('ac.status = ?');
+    params.push(String(status));
+  }
+  if (q && String(q).trim()) {
+    const like = `%${String(q).trim()}%`;
+    clauses.push(
+      '(ac.code LIKE ? OR ac.batch_label LIKE ? OR c.title LIKE ? OR b.title LIKE ? OR u.full_name LIKE ? OR u.phone LIKE ?)'
+    );
+    params.push(like, like, like, like, like, like);
+  }
+
+  const codes = db
+    .prepare(`
+      SELECT
+        ac.*,
+        c.title AS course_title,
+        c.code AS course_code,
+        b.title AS bundle_title,
+        u.full_name AS used_by_name,
+        u.email AS used_by_email,
+        u.phone AS used_by_phone
+      FROM activation_codes ac
+      LEFT JOIN courses c ON c.id = ac.course_id
+      LEFT JOIN bundles b ON b.id = ac.bundle_id
+      LEFT JOIN users u ON u.id = ac.used_by
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY ac.id DESC
+      LIMIT 500
+    `)
+    .all(...params);
+
+  const summary = {
+    totalCount: db.prepare('SELECT COUNT(*) AS cnt FROM activation_codes').get().cnt,
+    unusedCount: db.prepare("SELECT COUNT(*) AS cnt FROM activation_codes WHERE status = 'unused'").get().cnt,
+    usedCount: db.prepare("SELECT COUNT(*) AS cnt FROM activation_codes WHERE status = 'used'").get().cnt,
+    cancelledCount: db
+      .prepare("SELECT COUNT(*) AS cnt FROM activation_codes WHERE status = 'cancelled'")
+      .get().cnt,
+  };
+
+  res.json({ codes, summary });
+});
+
+router.post('/activation-codes/generate', (req, res) => {
+  const { target_type, course_id, bundle_id, quantity, batch_label, expires_at } = req.body || {};
+  const count = Number(quantity);
+
+  if (!Number.isInteger(count) || count < 1 || count > 200) {
+    return res.status(400).json({ error: 'عدد الأكواد في الدفعة الواحدة يجب أن يكون بين 1 و 200 كود' });
+  }
+
+  const db = getDb();
+  let targetCourseId = null;
+  let targetBundleId = null;
+  let targetLabel = '';
+
+  if (target_type === 'bundle' || (bundle_id && !course_id)) {
+    const b = db.prepare('SELECT id, title FROM bundles WHERE id = ?').get(Number(bundle_id));
+    if (!b) return res.status(404).json({ error: 'يرجى اختيار باقة صحيحة لربط الأكواد بها' });
+    targetBundleId = b.id;
+    targetLabel = `باقة: ${b.title}`;
+  } else {
+    const c = db.prepare('SELECT id, title FROM courses WHERE id = ?').get(Number(course_id));
+    if (!c) return res.status(404).json({ error: 'يرجى اختيار مقرر دراسي صحيح لربط الأكواد به' });
+    targetCourseId = c.id;
+    targetLabel = `مقرر: ${c.title}`;
+  }
+
+  const cleanBatch = String(batch_label || '').trim() || 'دفعة عامة';
+  const cleanExpires = expires_at && String(expires_at).trim() ? String(expires_at).trim() : null;
+
+  const checkStmt = db.prepare('SELECT id FROM activation_codes WHERE code = ?');
+  const insertStmt = db.prepare(`
+    INSERT INTO activation_codes (code, course_id, bundle_id, batch_label, created_by, expires_at, status)
+    VALUES (?, ?, ?, ?, ?, ?, 'unused')
+  `);
+
+  const generatedCodes = [];
+  db.exec('BEGIN');
+  try {
+    let attempts = 0;
+    while (generatedCodes.length < count) {
+      attempts += 1;
+      if (attempts > count * 10) {
+        throw new Error('تعذر توليد أكواد فريدة كافية، يرجى المحاولة مرة أخرى');
+      }
+      const candidate = generateReadableCode();
+      if (checkStmt.get(candidate) || generatedCodes.includes(candidate)) continue;
+      insertStmt.run(
+        candidate,
+        targetCourseId,
+        targetBundleId,
+        cleanBatch,
+        req.user.id,
+        cleanExpires
+      );
+      generatedCodes.push(candidate);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: 'codes_generated',
+    ipAddress: getClientIp(req),
+    details: `توليد ${generatedCodes.length} كود تفعيل (${cleanBatch}) — ${targetLabel}`,
+  });
+
+  res.status(201).json({
+    message: `تم توليد ${generatedCodes.length} كود تفعيل بنجاح (${cleanBatch})`,
+    codes: generatedCodes,
+  });
+});
+
+router.patch('/activation-codes/:id/cancel', (req, res) => {
+  const codeId = Number(req.params.id);
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM activation_codes WHERE id = ?').get(codeId);
+  if (!row) {
+    return res.status(404).json({ error: 'الكود غير موجود' });
+  }
+  if (row.status === 'used') {
+    return res.status(400).json({ error: 'لا يمكن إلغاء كود تم استخدامه بالفعل' });
+  }
+
+  db.prepare("UPDATE activation_codes SET status = 'cancelled' WHERE id = ?").run(codeId);
+
+  logSecurityEvent({
+    userId: req.user.id,
+    eventType: 'code_cancelled',
+    ipAddress: getClientIp(req),
+    details: `إلغاء كود التفعيل: ${row.code}`,
+  });
+
+  res.json({ message: `تم إلغاء الكود ${row.code} بنجاح` });
 });
 
 module.exports = router;
